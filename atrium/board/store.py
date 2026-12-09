@@ -147,10 +147,33 @@ class BoardStore:
             self.state["todo_auto_since"] = time.time()
         for k, v in _empty().items():
             self.state.setdefault(k, v)
-        if not self.json_path.exists():
+        reconciled = self._sync_archived()
+        if not self.json_path.exists() or reconciled:
             self._write()
         else:
             self._write_html()  # the template may have changed since it was last written (a new Atrium)
+
+    def _sync_archived(self) -> bool:
+        """Align board agents' archived flag with ``agents.json`` so archived sessions never linger on the board."""
+        meta = self.project.sessions_meta()
+        changed = False
+        for sid, a in self.state["agents"].items():
+            m = meta.get(sid)
+            if m is None:
+                continue
+            want = bool(m.get("archived"))
+            stats = a.get("stats") or {}
+            if bool(stats.get("archived")) != want:
+                merged = {**stats, "archived": want}
+                if want:
+                    merged["live"] = None
+                    merged.setdefault("archived_at", time.time())
+                    a.pop("history", None)
+                else:
+                    merged.pop("archived_at", None)
+                a["stats"] = merged
+                changed = True
+        return changed
 
     # ---- read --------------------------------------------------------------
     def snapshot(self) -> dict[str, Any]:
@@ -214,6 +237,7 @@ class BoardStore:
     def _ensure(self, sid: str) -> dict[str, Any]:
         agents = self.state["agents"]
         if sid not in agents:
+            archived = bool(self.project.session_meta(sid).get("archived"))
             agents[sid] = {
                 "session_id": sid,
                 "name": self.project.agent_name(sid) or "Agent",
@@ -224,7 +248,7 @@ class BoardStore:
                 "updated_at": time.time(),
                 "source": "",
                 "cards": {},
-                "stats": {},
+                "stats": {"archived": True, "archived_at": time.time()} if archived else {},
             }
         return agents[sid]
 
@@ -256,15 +280,45 @@ class BoardStore:
             if summary is not None:
                 a["summary"] = summary[:1200]
             if stats is not None:
-                a["stats"] = {**a.get("stats", {}), **stats}
-                if stats.get("archived"):  # off the board: what its cards replaced would only weigh on every write of it
+                merged = {**a.get("stats", {}), **stats}
+                if "archived" not in stats and self.project.session_meta(sid).get("archived"):
+                    merged["archived"] = True
+                if merged.get("archived"):  # off the board: what its cards replaced would only weigh on every write of it
+                    merged["live"] = None
+                    merged.setdefault("archived_at", time.time())
                     a.pop("history", None)
+                else:
+                    merged.pop("archived_at", None)
+                a["stats"] = merged
+            elif self.project.session_meta(sid).get("archived"):
+                cur = a.setdefault("stats", {})
+                cur["archived"] = True
+                cur["live"] = None
+                cur.setdefault("archived_at", time.time())
+                a.pop("history", None)
             if any(v is not None for v in (status, progress, doing, summary)):
                 a["updated_at"] = time.time()
                 a["source"] = source
             if not quiet:  # quiet: caller batches updates and calls rerender() once
                 self._commit("agent", sid)
             return copy.deepcopy(a)
+
+    def set_archived(self, sid: str, archived: bool) -> bool:
+        """Archive or unarchive an agent's card on the board. Returns True if the agent was on the board."""
+        with self._lock:
+            a = self.state["agents"].get(sid)
+            if not a:
+                return False
+            stats = {**(a.get("stats") or {}), "archived": bool(archived)}
+            if archived:
+                stats["live"] = None
+                stats["archived_at"] = time.time()
+                a.pop("history", None)
+            else:
+                stats.pop("archived_at", None)
+            a["stats"] = stats
+            self._commit("agent", sid)
+            return True
 
     def set_roadmap(
         self,

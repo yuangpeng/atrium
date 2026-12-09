@@ -60,8 +60,30 @@ h2 .count{font:500 12px var(--sans);color:var(--muted);background:var(--bg2);bor
 .tile .name{font:600 14.5px/1.3 var(--sans);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .doing{color:var(--text2);font-size:13.5px;min-height:20px}
 .tile .summary{color:var(--muted);font-size:12.5px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.tile .foot{display:flex;gap:10px;flex-wrap:wrap;color:var(--faint);font-size:11.5px;margin-top:2px}
+.tile .foot{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;color:var(--faint);font-size:11.5px;margin-top:auto;padding-top:2px}
 .tile .foot span{overflow-wrap:anywhere} /* not nowrap: a long branch would run out of the tile and widen a phone's board */
+.tile-act{margin-left:auto;flex:none;width:24px;height:24px;padding:0;border:0;border-radius:7px;background:none;color:var(--faint);display:grid;place-items:center;cursor:pointer;transition:opacity .12s,background .12s,color .12s}
+.tile-act:hover{background:var(--bg2);color:var(--text)}
+.tile.pending,.arch-tile.pending,.agent-head.pending{opacity:.5;pointer-events:none}
+details.agents-archived{border:0;border-radius:0;padding:0;margin:14px 0 0}
+.agents-archived summary{display:flex;align-items:center;gap:6px;font:600 11px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:8px;list-style:none;width:fit-content}
+.agents-archived summary::-webkit-details-marker{display:none}
+.agents-archived summary .chev{flex:none;transition:transform .12s}
+.agents-archived[open] summary .chev{transform:rotate(90deg)}
+.agents-archived summary .count{font:500 11px var(--sans);letter-spacing:0;text-transform:none;color:var(--muted);background:var(--bg2);border:1px solid var(--line);border-radius:99px;padding:1px 7px}
+.archived-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+.arch-tile{display:flex;align-items:center;gap:8px;min-width:0;background:var(--bg2);border:1px dashed var(--line2);border-radius:12px;padding:9px 10px 9px 12px;transition:border-color .15s,background .15s}
+.arch-tile[data-session]{cursor:pointer}
+@media (hover:hover){.arch-tile:hover{background:var(--panel)}}
+.arch-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.arch-row{display:flex;align-items:center;gap:6px;min-width:0}
+.arch-name{font:600 13px/1.3 var(--sans);color:var(--text2);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arch-meta{flex:none;color:var(--faint);font-size:11px;white-space:nowrap}
+.arch-sub{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arch-acts{display:flex;align-items:center;gap:2px;flex:none}
+.arch-acts button{flex:none;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:none;color:var(--faint);display:grid;place-items:center;cursor:pointer;font:400 16px/1 var(--sans)}
+.arch-acts button:hover{background:var(--line);color:var(--text)}
+.arch-acts .unarch:hover{color:var(--accent2)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
 .st-working .dot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-bg);animation:pulse 1.6s ease-in-out infinite}
 .st-waiting .dot{background:var(--warn);box-shadow:0 0 0 3px var(--warn-bg)}
@@ -132,9 +154,11 @@ html[data-view=agent] body>.wrap{padding-top:0}
 .agent-head .summary{color:var(--muted);font-size:13px;white-space:pre-line} /* all of it: the tile shows three lines */
 .agent-head .foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;color:var(--faint);font-size:12px}
 .agent-head .foot span{overflow-wrap:anywhere}
-.agent-head .open-chat{margin-left:auto;height:28px;padding:0 12px;border:1px solid var(--line);border-radius:99px;background:var(--panel);color:var(--text2);font:500 12.5px var(--sans);cursor:pointer}
-@media (hover:hover){.agent-head .open-chat:hover{border-color:var(--line2);color:var(--text)}}
-html:not(.embedded) .agent-head .open-chat{display:none} /* opened on its own the board has no chat to open */
+.agent-head .head-acts{margin-left:auto;display:inline-flex;align-items:center;gap:6px}
+.agent-head .foot>.open-chat{margin-left:auto}
+.agent-head :is(.open-chat,.head-btn){height:28px;padding:0 12px;border:1px solid var(--line);border-radius:99px;background:var(--panel);color:var(--text2);font:500 12.5px var(--sans);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+@media (hover:hover){.agent-head :is(.open-chat,.head-btn):hover{border-color:var(--line2);color:var(--text)}}
+html:not(.embedded) .agent-head :is(.open-chat,.head-acts){display:none} /* opened on its own the board has no chat to open */
 .agent-view>.agent-page>.slot{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:clip}
 .agent-view>.agent-page>.slot.none{background:none;border:0}
 .card>header{display:flex;align-items:baseline;gap:10px;padding:14px 20px 0}
@@ -210,11 +234,11 @@ details.todo-done{border:0;border-radius:0;padding:0;margin:14px 0 0}
 .todo-auto::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid var(--faint);box-sizing:border-box}
 .todo-auto.on{color:var(--accent2);background:var(--accent-bg);border-color:transparent}
 .todo-auto.on::before{background:var(--accent);border-color:var(--accent)}
-html:not(.embedded) :is(.todo-add,.todo-acts,.todo-auto){display:none}
+html:not(.embedded) :is(.todo-add,.todo-acts,.todo-auto,.tile-act,.arch-acts){display:none}
 html:not(.embedded) .todo-box{pointer-events:none}
-/* a mouse brings the delete button with it; a finger has it showing */
-@media (hover:hover){.todos:not(.sug) .todo-acts{opacity:0}.todo:hover .todo-acts,.todo:focus-within .todo-acts{opacity:1}}
-@media (pointer:coarse){.todo button{width:30px;height:30px}.todo-add button{width:36px}.todo-add input{min-height:34px}.todo-auto{min-height:30px}.agent-view>.agent-page>.page-bar{--row:30px}.agent-head .open-chat{height:30px}}
+/* a mouse brings the action buttons with it; a finger has them showing */
+@media (hover:hover){.todos:not(.sug) .todo-acts,.tile .tile-act{opacity:0}.todo:hover .todo-acts,.todo:focus-within .todo-acts,.tile:hover .tile-act,.tile:focus-within .tile-act{opacity:1}}
+@media (pointer:coarse){.todo button{width:30px;height:30px}.todo-add button{width:36px}.todo-add input{min-height:34px}.todo-auto{min-height:30px}.agent-view>.agent-page>.page-bar{--row:30px}.agent-head :is(.open-chat,.head-btn){height:30px}.tile-act,.arch-acts button{width:30px;height:30px}.agents-archived summary{min-height:30px}}
 /* ---- design system for agent-authored cards ---- */
 table{border-collapse:collapse;width:100%;font-size:13px;margin:.6em 0}
 th,td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
@@ -256,8 +280,11 @@ h1{font-size:20px}
 h2{font-size:15px;margin:22px 0 10px}
 .overview{padding:10px 14px;margin-top:12px}
 .agents{grid-template-columns:minmax(0,1fr);gap:10px} /* 0: a long name ellipsizes, not widens every tile past the screen */
+.archived-list{grid-template-columns:minmax(0,1fr);gap:8px}
 .tile{padding:10px 12px;gap:6px}
 .tile .name{font-size:13px}.tile .doing{font-size:12px}.tile .summary{font-size:11.5px}
+.arch-tile{padding:8px 8px 8px 10px}
+.arch-name{font-size:12px}.arch-sub{font-size:11.5px}.arch-meta{font-size:10.5px}
 .agent-view>.agent-page>.page-bar{margin:0 -14px;padding:6px 8px}
 .agent-view>.agent-page>.agent-head{margin-top:14px}
 .agent-head .name{font-size:18px}.agent-head .doing{font-size:12.5px}.agent-head .summary{font-size:12px}.agent-head .foot{font-size:11px}
@@ -412,7 +439,7 @@ JS = r"""
     var next = t.content.firstElementChild, now = parts(next), changed = false;
     Object.keys(now).forEach(function(n){
       var mine = part(p, n);
-      if(now[n] === built[n] || !mine) return;
+      if(!mine || (now[n] === built[n] && !mine.classList.contains('pending') && !mine.querySelector('.pending'))) return;
       mine.replaceWith(part(next, n).cloneNode(true));
       changed = true;
     });
@@ -426,8 +453,9 @@ JS = r"""
     if(sel.closest('.pager')) go(sel.selectedIndex);
     else if(sel.value && sel.value !== view) openPage(sel.value);  // the list of agents behind the name
   });
-  // the TODO list is changed by the host (Atrium), which holds the login; the board it pushes back shows the result
+  // board mutations are done by the host (Atrium), which holds the login; the board it pushes back shows the result
   function todo(msg){ msg.type = 'atrium:todo'; window.parent.postMessage(msg, '*'); }
+  function agentAct(msg){ msg.type = 'atrium:agent'; window.parent.postMessage(msg, '*'); }
   function addTodo(){
     var i = document.getElementById('todo-input'), t = i && i.value.trim();
     if(t){ todo({action:'add', text:t}); i.value = ''; }
@@ -449,11 +477,18 @@ JS = r"""
     if(own(t.closest('[data-go="home"]'))){ goHome(); return; }
     if(t.closest('.card-body')) return;  // what an agent drew in its card is its own
     var act = t.closest('[data-act]');
-    if(act && embedded){
-      var a = act.getAttribute('data-act'), li = act.closest('[data-todo]');
-      if(a === 'add') addTodo();
-      else if(a === 'auto'){ act.classList.add('pending'); todo({action:'auto', on: act.getAttribute('aria-pressed') !== 'true'}); }
-      else if(li){ li.classList.add('pending'); todo({action:a, id:li.getAttribute('data-todo')}); }
+    if(act){
+      if(embedded){
+        var a = act.getAttribute('data-act'), li = act.closest('[data-todo]'), sid = act.getAttribute('data-sid');
+        if(a === 'add') addTodo();
+        else if(a === 'auto'){ act.classList.add('pending'); todo({action:'auto', on: act.getAttribute('aria-pressed') !== 'true'}); }
+        else if(li){ li.classList.add('pending'); todo({action:a, id:li.getAttribute('data-todo')}); }
+        else if(sid){
+          var host = act.closest('.tile, .arch-tile, .agent-head') || act;
+          host.classList.add('pending');
+          agentAct({action:a, sessionId:sid});
+        }
+      }
       return;
     }
     if(t.closest('a,summary')) return;
@@ -736,9 +771,18 @@ def _tile_roadmap(rm: dict[str, Any] | None) -> str:
     return f'<div class="rm-tile">{head}{track}</div>'
 
 
+ARCHIVE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>'
+UNARCHIVE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2"/><path d="M20 8v11a2 2 0 0 1-2 2h-2"/><path d="m9 15 3-3 3 3"/><path d="M12 12v9"/></svg>'
+CHEV = '<svg class="chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
+PREV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>'
+NEXT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
+BACK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>'
+DOWN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
+
+
 def _tile(a: dict[str, Any]) -> str:
     """An agent on the board's home; a tap opens its page."""
-    st, name, versions = _status(a), a.get("name") or "Agent", _versions(a)
+    sid, st, name, versions = _e(a.get("session_id")), _status(a), a.get("name") or "Agent", _versions(a)
     prog = int(a.get("progress") or 0)
     rm_html = _tile_roadmap(a.get("roadmap"))
     latest = ""
@@ -746,22 +790,49 @@ def _tile(a: dict[str, Any]) -> str:
         n = len(versions)
         latest = (f'<div class="latest">{CARDS}<span class="t">{_e(versions[-1][1].get("title"))}</span>'
                   f'{f"<span class=n>{n} cards</span>" if n > 1 else ""}</div>')
+    arch_btn = f'<button type="button" class="tile-act" data-act="archive" data-sid="{sid}" aria-label="Archive agent" title="Archive">{ARCHIVE}</button>'
     return f"""
-<div class="tile st-{_e(st)}" data-agent="{_e(a.get('session_id'))}" tabindex="0" role="link" aria-label="{_e(name)}: its page">
+<div class="tile st-{_e(st)}" data-agent="{sid}" tabindex="0" role="link" aria-label="{_e(name)}: its page">
   <div class="row"><span class="dot"></span><span class="name" title="{_e(name)}">{_e(name)}</span><span class="pill">{_e(STATUS_LABEL.get(st, st))}</span></div>
   <div class="progress" title="{prog}%"><span style="width:{prog}%"></span></div>
   {rm_html}
   <div class="doing">{_e(a.get('doing')) or '<span class="muted">—</span>'}</div>
   {f'<div class="summary">{_e(a.get("summary"))}</div>' if a.get('summary') else ''}
   {latest}
-  <div class="foot">{_foot(a)}</div>
+  <div class="foot">{_foot(a)}{arch_btn}</div>
 </div>"""
 
 
-PREV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>'
-NEXT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>'
-BACK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>'
-DOWN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>'
+def _archived_order(a: dict[str, Any]) -> float:
+    stats = a.get("stats") or {}
+    return -(stats.get("archived_at") or stats.get("last_active") or a.get("updated_at") or 0)
+
+
+def _archived_tile(a: dict[str, Any]) -> str:
+    """An archived agent card inside the folded Archived section; a tap opens its chat, buttons restore or remove it."""
+    sid = _e(a.get("session_id"))
+    name = a.get("name") or "Agent"
+    stats = a.get("stats") or {}
+    when = stats.get("archived_at") or stats.get("last_active") or a.get("updated_at")
+    sub = a.get("doing") or a.get("summary") or ""
+    n_cards = len(_versions(a))
+    meta_parts = []
+    if n_cards:
+        meta_parts.append(f"{n_cards} card{'' if n_cards == 1 else 's'}")
+    if when:
+        meta_parts.append(_ts(when))
+    meta = f'<span class="arch-meta">{" · ".join(meta_parts)}</span>' if meta_parts else ""
+    acts = (f'<span class="arch-acts">'
+            f'<button type="button" class="unarch" data-act="unarchive" data-sid="{sid}" aria-label="Unarchive agent" title="Unarchive">{UNARCHIVE}</button>'
+            f'<button type="button" data-act="remove-agent" data-sid="{sid}" aria-label="Remove card from board" title="Remove from board">×</button>'
+            f'</span>')
+    return f"""
+<div class="arch-tile" data-session="{sid}">
+  <div class="arch-main">
+    <div class="arch-row"><span class="dot"></span><span class="arch-name" title="{_e(name)}">{_e(name)}</span>{meta}</div>
+    {f'<div class="arch-sub">{_e(sub)}</div>' if sub else ''}
+  </div>{acts}
+</div>"""
 
 
 def _card(key: str, c: dict[str, Any]) -> str:
@@ -793,13 +864,17 @@ def _agent_page(a: dict[str, Any], entries: list[dict[str, Any]]) -> str:
            f'<select aria-label="Another agent\'s page"></select></span>{pager}</div>')
     prog = int(a.get("progress") or 0)
     rm_html = _tile_roadmap(a.get("roadmap"))
+    head_acts = (f'<span class="head-acts">'
+                 f'<button type="button" class="head-btn" data-act="archive" data-sid="{sid}" aria-label="Archive agent" title="Archive">{ARCHIVE}<span>Archive</span></button>'
+                 f'<button type="button" class="open-chat" data-session="{sid}">Open chat</button>'
+                 f'</span>')
     head = f"""<header class="agent-head st-{_e(st)}" data-part="head">
   <div class="row"><span class="dot"></span><h1 class="name">{name}</h1><span class="pill">{_e(STATUS_LABEL.get(st, st))}</span></div>
   <div class="progress" title="{prog}%"><span style="width:{prog}%"></span></div>
   {rm_html}
   <div class="doing">{_e(a.get('doing')) or '<span class="muted">—</span>'}</div>
   {f'<div class="summary">{_e(a.get("summary"))}</div>' if a.get('summary') else ''}
-  <div class="foot">{_foot(a)}<button type="button" class="open-chat" data-session="{sid}">Open chat</button></div>
+  <div class="foot">{_foot(a)}{head_acts}</div>
 </header>"""
     results = (f'<div class="slot" data-part="results">{cards[-1]}{kept}</div>' if n else
                '<div class="slot none" data-part="results"><div class="empty">No results yet: the cards this agent publishes show here.</div></div>')
@@ -932,11 +1007,22 @@ def _todos(todos: list[dict[str, Any]], agents: dict[str, Any], auto: bool, sinc
 def render_board(state: dict[str, Any], project_name: str, project_path: str, todo_auto: bool = False) -> str:
     everyone = state.get("agents") or {}
     shown = [a for a in everyone.values() if not (a.get("stats") or {}).get("archived")]
+    archived = sorted((a for a in everyone.values() if (a.get("stats") or {}).get("archived")), key=_archived_order)
     agents = sorted(shown, key=_agent_order)
     active = sum(1 for a in agents if a.get("status") in ("working", "waiting", "blocked") or (a.get("stats") or {}).get("live") in ("running", "waiting"))
     ov = state.get("overview") or {}
 
-    tiles = "".join(_tile(a) for a in agents) or '<div class="empty">No agents yet. Start one from Atrium — it will appear here.</div>'
+    empty_agents = (
+        '<div class="empty">No active agents. Start one from Atrium, or restore an archived one below.</div>'
+        if archived else
+        '<div class="empty">No agents yet. Start one from Atrium — it will appear here.</div>'
+    )
+    tiles = "".join(_tile(a) for a in agents) or empty_agents
+    archived_html = (
+        f'<details class="agents-archived" id="agents-archived"><summary>{CHEV}Archived <span class="count">{len(archived)}</span></summary>'
+        f'<section class="archived-list">{"".join(_archived_tile(a) for a in archived)}</section></details>'
+        if archived else ""
+    )
 
     timeline = list(reversed(state.get("timeline") or []))
     tl_html = "".join(_entry(t, everyone) for t in timeline[:60]) or '<li class="muted">Nothing yet.</li>'
@@ -963,7 +1049,7 @@ def render_board(state: dict[str, Any], project_name: str, project_path: str, to
 </header>
 <section class="overview" data-region="overview">{ov.get('html') or ''}</section>
 <div data-region="agents"><h2>Agents <span class="count">{len(agents)}</span></h2>
-<section class="agents">{tiles}</section></div>
+<section class="agents">{tiles}</section>{archived_html}</div>
 <div class="cols">
   <div class="c-todo">
     <h2 data-region="todo-head">TODO <span class="count">{n_todo}</span><button class="todo-auto{' on' if todo_auto else ''}" data-act="auto" aria-pressed="{'true' if todo_auto else 'false'}" aria-label="Agents do these TODOs" title="{auto_tip}">Auto</button></h2>

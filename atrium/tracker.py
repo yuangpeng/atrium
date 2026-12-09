@@ -289,7 +289,7 @@ class Tracker:
             transcript = transcripts[s["id"]]
             files_changed = counts.get(s["id"])
             board_agent = agents[s["id"]]
-            if files_changed is not None:
+            if files_changed is not None and not project.session_meta(s["id"]).get("archived"):
                 board.update_agent(
                     s["id"],
                     name=s["name"] or ((board_agent or {}).get("name") if (board_agent or {}).get("name") not in (None, "Agent") else None) or s["title"] or None,
@@ -373,7 +373,7 @@ class Tracker:
         updated = 0
         for a in data.get("agents") or []:
             sid = a.get("session_id")
-            if sid not in known:
+            if sid not in known or (all_meta.get(sid) or {}).get("archived"):
                 continue
             name = None
             if not known[sid]["name"] and (a.get("name") or "").strip():
@@ -405,7 +405,10 @@ class Tracker:
         board.set_overview(data.get("headline"), data.get("overview_html"), quiet=True)
         for t in data.get("timeline") or []:
             if t.get("text"):
-                board.log(t.get("session_id") if t.get("session_id") in known else None, t["text"], kind="tracker", source="tracker", quiet=True)
+                tsid = t.get("session_id")
+                if tsid and (all_meta.get(tsid) or {}).get("archived"):
+                    continue
+                board.log(tsid if tsid in known else None, t["text"], kind="tracker", source="tracker", quiet=True)
         hub.publish(f"project:{project.id}", {"type": "sessions_changed"})
         result["updated_agents"] = updated
         return result

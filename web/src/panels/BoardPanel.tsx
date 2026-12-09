@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, ExternalLink, FileCode2, History, LayoutDashboard, RefreshCw, RotateCw } from "lucide-react";
 import { api, BoardPage, ProjectInfo, TrackerStatus } from "../api";
 import { resolvedTheme, useApp, useAppState, type BoardTarget } from "../store";
-import { basename, clsx, fmtDuration, timeAgo } from "../util";
+import { basename, clsx, fmtDuration, tidyNote, timeAgo } from "../util";
 import { Popover, Spinner, usePanelShown, useTick } from "../components/ui";
 
 /** One of the project's HTML files, shown in place of the board. */
@@ -12,7 +12,7 @@ const dirOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))
 
 export function BoardPanel() {
   useTick(15000);
-  const { project, boardVersion, trackerVersion, theme, selectSession, toast, fsVersion, boardRequest } = useAppState("project", "boardVersion", "trackerVersion", "theme", "selectSession", "toast", "fsVersion", "boardRequest");
+  const { project, boardVersion, trackerVersion, theme, selectSession, refreshSessions, toast, fsVersion, boardRequest } = useAppState("project", "boardVersion", "trackerVersion", "theme", "selectSession", "refreshSessions", "toast", "fsVersion", "boardRequest");
   const frame = useRef<HTMLIFrameElement>(null);
   const target = useRef<BoardTarget | null>(null); // where the next push scrolls the board to
   const [loaded, setLoaded] = useState(false);
@@ -86,7 +86,7 @@ export function BoardPanel() {
   }, [pid, trackerVersion, shown]);
 
   useEffect(() => {
-    // the board's TODO list asks for its changes: it can't call the API itself (its sandbox has no login)
+    // the board asks the host for changes: it can't call the API itself (its sandbox has no login)
     const todo = async (m: { action?: string; id?: string; text?: string; on?: boolean }) => {
       if (!pid) return;
       const id = String(m.id ?? "");
@@ -102,15 +102,35 @@ export function BoardPanel() {
         setRepush((n) => n + 1); // the board shows the TODO as it is again, not greyed out waiting
       }
     };
+    const agent = async (m: { action?: string; sessionId?: string }) => {
+      if (!pid || !m.sessionId) return;
+      const sid = String(m.sessionId);
+      try {
+        if (m.action === "archive" || m.action === "unarchive") {
+          const archived = m.action === "archive";
+          const res = await api.patchSession(pid, sid, { archived });
+          const note = tidyNote(res?.worktree);
+          if (note) toast(...note);
+          if (archived && useApp.getState().sessionId === sid) selectSession(null);
+          void refreshSessions();
+        } else if (m.action === "remove-agent") {
+          await api.deleteBoardAgent(pid, sid);
+        }
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e), "error");
+        setRepush((n) => n + 1); // clear pending state on the card
+      }
+    };
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       if (e.data?.type === "atrium:open-session" && e.data.sessionId) selectSession(e.data.sessionId);
       if (e.data?.type === "atrium:todo") void todo(e.data);
+      if (e.data?.type === "atrium:agent") void agent(e.data);
       if (e.data?.type === "atrium:not-on-board") toast(`That ${e.data.todo ? "TODO" : "card"} isn't on the board any more`, "info");
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [selectSession, pid, toast]);
+  }, [selectSession, refreshSessions, pid, toast]);
 
   if (!pid || !project) return null;
   const last = tracker?.runs[0];

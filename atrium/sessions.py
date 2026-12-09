@@ -235,7 +235,7 @@ class SessionManager:
             if kind == "state":
                 prev, h.state = h.state, item["state"]
                 hub.publish(ptopic, {"type": "session_state", "session_id": h.sid, "state": h.state, "pending": len(h.pending)})
-                if h.role == "worker" and h.sid in self.live:
+                if h.role == "worker" and h.sid in self.live and not h.project.session_meta(h.sid).get("archived"):
                     h.project.board.update_agent(h.sid, stats={"live": h.state if h.alive else None, "last_active": h.last_activity})
                 if h.state == "error" and prev in ("running", "waiting"):
                     notifier.failed(h)
@@ -490,8 +490,8 @@ class SessionManager:
             if r["forked_from"]:
                 r["forked_from"]["exists"] = r["forked_from"]["session"] in ids  # the original may have been deleted since
             stats = (board.get(r["id"]) or {}).get("stats")
-            if stats is not None and bool(stats.get("workspace_gone")) != r["workspace_gone"]:  # the board shows it too
-                project.board.update_agent(r["id"], stats={"workspace_gone": r["workspace_gone"], "branch": r["branch"]}, quiet=True)
+            if stats is not None and (bool(stats.get("workspace_gone")) != r["workspace_gone"] or bool(stats.get("archived")) != r["archived"]):  # the board shows it too
+                project.board.update_agent(r["id"], stats={"workspace_gone": r["workspace_gone"], "branch": r["branch"], "archived": r["archived"]}, quiet=True)
                 synced = True
         if synced:
             project.board.rerender()
@@ -707,8 +707,7 @@ class SessionManager:
             project.tracker.skip_existing(str(transcript))  # the copied history was tracked as the source's
         if archive_source:  # "move": the fork carries on, the original is put away
             project.set_session_meta(sid, archived=True)
-            if project.board.agent(sid):
-                project.board.update_agent(sid, stats={"archived": True})
+            project.board.set_archived(sid, True)
             await self.close(sid)
         self.invalidate(project)
         hub.publish(f"project:{project.id}", {"type": "sessions_changed"})
@@ -1125,7 +1124,7 @@ class SessionManager:
             for m in self.queued[sid]:
                 m["error"] = m.get("error") or "The agent was closed before this went"
             self._queue_changed(sid)
-        if h.role == "worker":
+        if h.role == "worker" and h.project.board.agent(sid):
             h.project.board.update_agent(sid, stats={"live": None})
         hub.publish(f"project:{h.project.id}", {"type": "session_state", "session_id": sid, "state": "closed", "pending": 0})
 
@@ -1159,8 +1158,7 @@ class SessionManager:
         worktree whose work is merged and committed also removes the worktree and its merged branch,
         after a snapshot. Returns what happened to the worktree, if the agent had one."""
         project.set_session_meta(sid, archived=archived)
-        if project.board.agent(sid):
-            project.board.update_agent(sid, stats={"archived": archived})
+        project.board.set_archived(sid, archived)
         if not archived:
             return None
         await self.close(sid)

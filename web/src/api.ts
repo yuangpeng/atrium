@@ -943,6 +943,7 @@ export const api = {
   board: (pid: string) => req<{ agents: Record<string, BoardAgent> }>("GET", `/api/p/${pid}/board`),
   boardHtmlUrl: (pid: string) => `/api/p/${pid}/board.html`,
   deleteCard: (pid: string, sid: string, key: string) => req("DELETE", `/api/p/${pid}/board/agents/${sid}/cards/${key}`),
+  deleteBoardAgent: (pid: string, sid: string) => req("DELETE", `/api/p/${pid}/board/agents/${encodeURIComponent(sid)}`),
   boardPages: (pid: string) => req<{ pages: BoardPage[]; truncated: boolean }>("GET", `/api/p/${pid}/board/pages`),
   addTodo: (pid: string, text: string) => req("POST", `/api/p/${pid}/board/todos`, { text }),
   updateTodo: (pid: string, tid: string, change: { done?: boolean; accept?: boolean; text?: string }) =>
