@@ -1084,6 +1084,7 @@ class SessionManager:
         await h.session.set_permission_mode(mode)
         h.mode = mode
         project.set_session_meta(sid, mode=mode)
+        hub.publish(f"session:{sid}", {"type": "settings", "settings": h.settings()})
 
     async def set_model(self, project: Project, sid: str, model: str | None) -> None:
         providers.resolve(model)  # a model provider that isn't there says so before anything changes

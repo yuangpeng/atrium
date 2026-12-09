@@ -164,7 +164,11 @@ function open(pid: string, sid: string): Slot {
 
 function follow(s: Slot) {
   const stream = (msg: any) => {
-    if (msg.type === "settings") return set(s, { ...s.chat, settings: msg.settings });
+    if (msg.type === "settings") {
+      const mode = msg.settings?.mode;
+      const st = s.chat.st.state !== null && mode && mode !== s.chat.st.mode ? { ...s.chat.st, mode } : s.chat.st;
+      return set(s, { ...s.chat, st, settings: msg.settings });
+    }
     if (msg.type === "reload") {
       // a message was changed: the conversation is the one up to it, from here on (new items wait for it)
       if (s.listeners.size) load(s);
@@ -221,6 +225,7 @@ function load(s: Slot): Promise<void> {
       st.pending = Object.fromEntries(Object.entries(st.pending).filter(([k]) => pend.has(k) || buffer.some((b) => b.kind === "permission" && b.id === k)));
       st.state = snap.live ? snap.state : null;
       if (!st.model && snap.settings?.model) st.model = snap.settings.model;
+      if (snap.live && snap.settings?.mode) st.mode = snap.settings.mode;
       s.ready = true;
       s.failed = false;
       s.buffer = [];

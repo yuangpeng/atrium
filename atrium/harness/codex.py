@@ -59,6 +59,33 @@ SANDBOX_POLICY = {
     "read-only": {"type": "readOnly"},
     "danger-full-access": {"type": "dangerFullAccess"},
 }
+AUTO_APPROVE_TOOLS = frozenset({"Bash", "Patch", "Permissions"})
+
+
+def _turn_policy(mode: str) -> dict[str, Any]:
+    """Turn/thread-settings override params for an Atrium permission mode."""
+    if mode not in MODE_POLICY:
+        return {}
+    approval, sandbox, reviewer = MODE_POLICY[mode]
+    return {"approvalPolicy": approval, "sandboxPolicy": SANDBOX_POLICY[sandbox], "approvalsReviewer": reviewer}
+
+
+def _policy_matches(res: dict[str, Any], mode: str) -> bool:
+    """Whether Codex's reported approvalPolicy/sandbox/approvalsReviewer matches ``mode``."""
+    if mode not in MODE_POLICY:
+        return True
+    if "approvalPolicy" not in res and "sandbox" not in res and "sandboxPolicy" not in res:
+        return True
+    approval, sandbox, reviewer = MODE_POLICY[mode]
+    actual_sandbox = res.get("sandbox")
+    if actual_sandbox is None:
+        actual_sandbox = res.get("sandboxPolicy")
+    actual_type = actual_sandbox.get("type") if isinstance(actual_sandbox, dict) else actual_sandbox
+    expected_type = SANDBOX_POLICY[sandbox]["type"]
+    if res.get("approvalPolicy") != approval or actual_type not in (expected_type, sandbox):
+        return False
+    actual_reviewer = res.get("approvalsReviewer")
+    return actual_reviewer is None or actual_reviewer == reviewer
 SOURCE_KINDS = ["cli", "vscode", "exec", "appServer", "unknown"]
 SUBAGENT_STATUS = {"active": "running", "systemError": "failed"}  # thread status -> subagent status (else done)
 # subAgentActivity kind -> subagent status
@@ -594,6 +621,7 @@ class CodexLiveSession(LiveSession):
         self._usage: dict[str, Any] = {}  # the last context-window reading (used, max)
         self.mode = spec.permission_mode or "full-access"
         self._mode_dirty = False
+        self._full_access_blocked = False  # True only if Codex explicitly rejects/clamps full-access (e.g. requirements.toml)
         self._on: str | None = None  # the model provider of Atrium's the thread was loaded with (None: config.toml's)
         self._told = False  # the thread was told a model (it keeps it for the turns after; going back to the config's is said)
         self.turn_id: str | None = None
@@ -602,6 +630,7 @@ class CodexLiveSession(LiveSession):
         self._goal: dict[str, Any] | None = None  # the thread's goal as last heard (goal_state)
         self._goal_known = False  # heard at all: the first word on it is how things stand, not news
         self._pending: dict[str, asyncio.Future] = {}
+        self._pending_tools: dict[str, str] = {}
         self._file_changes: dict[str, Any] = {}
         self._tools: dict[tuple[str, str], ToolSpec] = {(ns, t.name): t for ns, specs in spec.toolsets.items() for t in specs}
         self._closed = False
@@ -629,6 +658,18 @@ class CodexLiveSession(LiveSession):
         self.session_id = thread["id"]
         self.client.add_thread(self.session_id, self._on_event, self._on_request)
         self.harness.live_threads.add(self.session_id)
+        if self.mode in MODE_POLICY and not _policy_matches(res, self.mode):
+            # Rejoining an already-loaded thread ignores thread/resume's approvalPolicy/sandbox:
+            # push the requested mode via thread/settings/update (and fall back to turn/start if needed).
+            log.warning("Codex %s for %s returned %s/%s instead of %s; syncing thread settings",
+                        "thread/resume" if spec.resume else "thread/start", self.session_id,
+                        res.get("approvalPolicy"), res.get("sandbox"), self.mode)
+            if spec.resume:
+                await self._sync_mode()
+            else:
+                if self.mode == "full-access":
+                    self._full_access_blocked = True
+                self._mode_dirty = True
         self._on = _provider_name(self.model)
         model = res.get("model") or thread.get("model") or "?"
         self._thread_model = model if model != "?" else None
@@ -678,9 +719,10 @@ class CodexLiveSession(LiveSession):
         # a turn's effort sticks to the turns after it, so going back to the config's level must be said too
         if self.effort or self._config_effort:
             params["effort"] = self.effort or self._config_effort
-        if self._mode_dirty and self.mode in MODE_POLICY:
-            approval, sandbox, reviewer = MODE_POLICY[self.mode]
-            params["approvalPolicy"], params["sandboxPolicy"], params["approvalsReviewer"] = approval, SANDBOX_POLICY[sandbox], reviewer
+        # Always assert full-access on turn/start (dangerFullAccess has no config sub-fields to clobber and
+        # Codex deduplicates identical policies across turns), preventing policy drift after resume/reconnect.
+        if self.mode in MODE_POLICY and (self._mode_dirty or self.mode == "full-access"):
+            params.update(_turn_policy(self.mode))
             self._mode_dirty = False
         self._set_state("running")
         self._own_turns += 1
@@ -699,9 +741,41 @@ class CodexLiveSession(LiveSession):
         await self._pause_goal()  # as Codex's TUI does: stopping the turn stops the goal from starting the next one
 
     async def set_permission_mode(self, mode: str) -> None:
-        if mode != self.mode:
-            self.mode = mode
-            self._mode_dirty = True  # applied with the next turn
+        self.mode = mode
+        self._mode_dirty = True
+        if self.session_id:
+            await self._sync_mode()
+        if self.mode == "full-access" and not self._full_access_blocked:
+            self._auto_approve_pending()
+
+    async def _sync_mode(self) -> None:
+        """Push ``self.mode`` to the live thread now so future turns (including /goal and /review) take it."""
+        policy = _turn_policy(self.mode)
+        if not policy or not self.session_id or not self.client.alive:
+            self._mode_dirty = True
+            return
+        self._full_access_blocked = False
+        try:
+            await self.client.request("thread/settings/update", {"threadId": self.session_id, **policy}, timeout=30)
+            self._mode_dirty = False
+        except RpcError as e:
+            if e.code == -32601 or "unknown" in str(e).lower() or "not found" in str(e).lower():
+                self._mode_dirty = True  # older app-server without thread/settings/update: applied on turn/start
+                return
+            if self.mode == "full-access":
+                self._full_access_blocked = True
+            log.warning("thread/settings/update failed for %s (mode=%s): %s", self.session_id, self.mode, e)
+            self._mode_dirty = True
+        except Exception as e:
+            log.warning("thread/settings/update failed for %s (mode=%s): %s", self.session_id, self.mode, e)
+            self._mode_dirty = True
+
+    def _auto_approve_pending(self) -> None:
+        """Unblock already-waiting tool approval cards when Full access is switched on mid-turn (never user questions)."""
+        for rid, fut in list(self._pending.items()):
+            tool = self._pending_tools.get(rid)
+            if not fut.done() and tool in AUTO_APPROVE_TOOLS:
+                fut.set_result({"behavior": "allow", **({"remember": True} if tool == "Permissions" else {})})
 
     async def set_model(self, model: str | None) -> None:
         providers.resolve(model)  # (a provider that is gone says so now)
@@ -734,6 +808,10 @@ class CodexLiveSession(LiveSession):
             self._mode_dirty = False
         await self.client.request("thread/unsubscribe", {"threadId": self.session_id}, timeout=30)
         res = await self.client.request("thread/resume", {"threadId": self.session_id, "excludeTurns": True, **params})
+        if self.mode in MODE_POLICY and not _policy_matches(res, self.mode):
+            log.warning("Codex reload for %s returned %s/%s instead of %s; syncing thread settings",
+                        self.session_id, res.get("approvalPolicy"), res.get("sandbox"), self.mode)
+            await self._sync_mode()
         self._on, self._told = _provider_name(self.model), "model" in params
         thread = res.get("thread") or {}
         model = res.get("model") or thread.get("model") or "?"
@@ -764,13 +842,16 @@ class CodexLiveSession(LiveSession):
         self.client.remove_thread(self.session_id)
         self.harness.live_threads.discard(self.session_id)
         if self.client.alive and self.session_id:
-            try:
-                if self.turn_id:
+            if self.turn_id:
+                try:
                     await self.client.request("turn/interrupt", {"threadId": self.session_id, "turnId": self.turn_id}, timeout=5)
-                await self._pause_goal(timeout=5)  # (else it carries on by itself after the next message, unasked)
+                except Exception:
+                    pass
+            await self._pause_goal(timeout=5)  # (else it carries on by itself after the next message, unasked)
+            try:
                 await self.client.request("thread/unsubscribe", {"threadId": self.session_id}, timeout=5)
-            except Exception:
-                pass
+            except Exception as e:
+                log.warning("thread/unsubscribe failed closing %s: %s", self.session_id, e)
         self._set_state("closed")
 
     # ---- internals ---------------------------------------------------------
@@ -783,6 +864,8 @@ class CodexLiveSession(LiveSession):
         """/compact and /review: turns of their own, started by their app-server methods."""
         if self.turn_id and self.state in ("running", "waiting"):
             raise RuntimeError(f"/{name} has to wait until the current turn ends (or stop it)")
+        if self._mode_dirty:
+            await self._sync_mode()
         self._set_state("running")
         self._own_turns += 1
         try:
@@ -805,9 +888,10 @@ class CodexLiveSession(LiveSession):
         if name == "status":
             mode = next((m["label"] for m in PERMISSION_MODES if m["id"] == self.mode), self.mode)
             effort = self.effort or self._config_effort
+            note = " (restricted by Codex policy)" if self._full_access_blocked else " (from the next turn)" if self._mode_dirty else ""
             lines = [
                 f"Model: `{self.model or self._thread_model or 'default'}`" + (f" · reasoning effort {effort}" if effort else ""),
-                f"Permissions: {mode}" + (" (from the next turn)" if self._mode_dirty else ""),
+                f"Permissions: {mode}{note}",
                 f"Directory: `{self.spec.cwd}`",
                 f"Thread: `{self.session_id}`",
             ]
@@ -942,6 +1026,10 @@ class CodexLiveSession(LiveSession):
             self._on_goal(goal_state(params.get("goal")))
         elif method == "thread/goal/cleared":
             self._on_goal(None)
+        elif method == "thread/settings/updated":
+            ts = params.get("threadSettings") or {}
+            if self.mode == "full-access" and ts:
+                self._full_access_blocked = not _policy_matches(ts, "full-access")
         elif method == "item/agentMessage/delta":
             self.emit({"kind": "delta", "text": params.get("delta") or ""})
         elif method == "item/started":
@@ -1003,14 +1091,21 @@ class CodexLiveSession(LiveSession):
     async def _on_request(self, method: str, params: dict[str, Any]) -> Any:
         if method == "item/tool/call":
             return await self._call_tool(params)
+        auto = self.mode == "full-access" and not self._full_access_blocked
         if method == "item/commandExecution/requestApproval":
+            if auto:
+                return {"decision": "accept"}
             d = await self._ask(params, "Bash", {"command": unwrap_command(params.get("command")), "cwd": params.get("cwd")})
             return {"decision": self._decision(d)}
         if method == "item/fileChange/requestApproval":
+            if auto:
+                return {"decision": "accept"}
             changes = _changes(self._file_changes.get(params.get("itemId")))
             d = await self._ask(params, "Patch", {"changes": changes}, blocked_path=params.get("grantRoot"))
             return {"decision": self._decision(d)}
         if method == "item/permissions/requestApproval":
+            if auto:
+                return {"permissions": params.get("permissions") or {}, "scope": "session"}
             d = await self._ask(params, "Permissions", params.get("permissions") or {})
             if d.get("behavior") == "allow":
                 return {"permissions": params.get("permissions") or {}, "scope": "session" if d.get("remember") else "turn"}
@@ -1031,6 +1126,7 @@ class CodexLiveSession(LiveSession):
             rid = f"{rid}+"
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[rid] = fut
+        self._pending_tools[rid] = tool
         self.emit({"kind": "permission", "id": rid, "tool": tool, "input": inp, "reason": params.get("reason"),
                    "blocked_path": blocked_path, "can_remember": can_remember})
         self._set_state("waiting")
@@ -1038,6 +1134,7 @@ class CodexLiveSession(LiveSession):
             decision = await fut
         finally:
             self._pending.pop(rid, None)
+            self._pending_tools.pop(rid, None)
         self.emit({"kind": "permission_resolved", "id": rid, "decision": decision.get("behavior", "deny")})
         if self.state == "waiting" and not self._pending:
             self._set_state("running" if self.turn_id else "idle")
@@ -1607,9 +1704,9 @@ class CodexHarness(Harness):
             except Exception as e:
                 log.warning("couldn't add the fork note to thread %s: %s", tid, e)
         try:  # loaded again (thread/resume) when the fork is first used
-            await self.client.request("thread/unsubscribe", {"threadId": tid}, timeout=5)
-        except Exception:
-            pass
+            await self.client.request("thread/unsubscribe", {"threadId": tid}, timeout=15)
+        except Exception as e:
+            log.warning("thread/unsubscribe failed after fork %s: %s", tid, e)
         await self.rename_session(tid, title, target_cwd)
         return tid
 
@@ -1651,9 +1748,9 @@ class CodexHarness(Harness):
             await self.client.request("thread/revert", {"threadId": session_id, "beforeTurnId": point.drop}, timeout=60)
         finally:
             try:
-                await self.client.request("thread/unsubscribe", {"threadId": session_id}, timeout=5)
-            except Exception:
-                pass
+                await self.client.request("thread/unsubscribe", {"threadId": session_id}, timeout=15)
+            except Exception as e:
+                log.warning("thread/unsubscribe failed after rewind %s: %s", session_id, e)
         return Rewind()
 
     async def move_session(self, session_id: str, cwd: str, target_cwd: str, note: str = "") -> None:
@@ -1668,9 +1765,9 @@ class CodexHarness(Harness):
                     log.warning("couldn't add the move note to thread %s: %s", session_id, e)
         finally:
             try:
-                await self.client.request("thread/unsubscribe", {"threadId": session_id}, timeout=5)
-            except Exception:
-                pass
+                await self.client.request("thread/unsubscribe", {"threadId": session_id}, timeout=15)
+            except Exception as e:
+                log.warning("thread/unsubscribe failed after move %s: %s", session_id, e)
 
     # ---- content -----------------------------------------------------------
     async def _turns(self, session_id: str) -> list[dict[str, Any]]:

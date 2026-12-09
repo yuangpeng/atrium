@@ -829,8 +829,10 @@ export const ChatView = memo(function ChatView({ pid, sid, cwd, compact, forkabl
     try {
       await api.permission(pid, sid, { request_id: perm.id, ...d });
       if (d.then_mode) {
-        await api.setMode(pid, sid, String(d.then_mode));
-        setSt((s) => ({ ...s, mode: String(d.then_mode) }));
+        const mode = String(d.then_mode);
+        await api.setMode(pid, sid, mode);
+        setSettings((x) => ({ ...x, mode }));
+        setSt((s) => ({ ...s, mode }));
       }
     } catch (e: any) {
       toast(e.message || String(e), "error");
@@ -840,6 +842,7 @@ export const ChatView = memo(function ChatView({ pid, sid, cwd, compact, forkabl
   const setMode = async (mode: string) => {
     try {
       await api.setMode(pid, sid, mode);
+      setSettings((x) => ({ ...x, mode }));
       setSt((s) => ({ ...s, mode }));
     } catch (e: any) {
       toast(e.message, "error");
@@ -859,7 +862,7 @@ export const ChatView = memo(function ChatView({ pid, sid, cwd, compact, forkabl
 
   // detached sessions: show what the next attach will use (session settings, else the harness defaults)
   const defaults = meta?.settings.harnesses?.[harness?.id ?? ""] ?? {};
-  const shownMode = st.mode || settings.mode || defaults.permission_mode || "";
+  const shownMode = settings.mode || st.mode || defaults.permission_mode || "";
   const shownModel = settings.model || st.model || defaults.model || harness?.config_model || "";
   const pickModel = forkable && !modeLocked && (row?.role ?? "worker") === "worker"; // (the Git and Review agents' is their settings')
   // what Default runs: as the agent reported it while nothing is picked, else as the settings say
