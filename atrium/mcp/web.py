@@ -1,12 +1,14 @@
-"""Web tools: search via Serper (google.serper.dev), fetch via Jina Reader (r.jina.ai).
+"""Web tools: search via Serper (google.serper.dev, the default) or Keenable (api.keenable.ai),
+fetch via Jina Reader (r.jina.ai).
 
 Used two ways:
 * in-process — ``web_toolset()`` returns harness-neutral ToolSpecs in the ``web``
   namespace: Claude Code sees ``mcp__web__search`` / ``mcp__web__fetch`` (SDK MCP
   server), Codex sees the dynamic tools ``web.search`` / ``web.fetch``;
 * stdio MCP server — ``atrium-web-mcp`` (or ``python -m atrium.mcp.web``) for
-  any other MCP client. Keys come from SERPER_API_KEY / JINA_API_KEY or the
-  ``web`` section of ``~/.atrium/settings.json``.
+  any other MCP client. Keys come from SERPER_API_KEY / KEENABLE_API_KEY / JINA_API_KEY
+  or the ``web`` section of ``~/.atrium/settings.json``; ``web.search_provider`` picks
+  the search backend ("serper" unless set to "keenable").
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from ..harness.base import ToolSpec
 
 WEB_SERVER = "web"
 SERPER_BASE = "https://google.serper.dev"
+KEENABLE_SEARCH = "https://api.keenable.ai/v1/search"
+SEARCH_PROVIDERS = ("serper", "keenable")
 JINA_READER = "https://r.jina.ai/"
 TIMEOUT = httpx.Timeout(45.0, connect=10.0)
 
@@ -50,13 +54,60 @@ def _fmt_serper(kind: str, data: dict[str, Any]) -> str:
     return "\n\n".join(out) or "No results."
 
 
+# Serper's tbs recency filters → Keenable's published_after
+_TBS_RECENCY = {"qdr:h": "1h", "qdr:d": "1d", "qdr:w": "7d", "qdr:m": "1mo", "qdr:y": "1y"}
+
+
+def search_provider(settings: dict[str, Any]) -> str:
+    """The backend web.search uses: ``web.search_provider``, "serper" unless it is "keenable"."""
+    p = str(settings.get("search_provider") or "serper").strip().lower()
+    return p if p in SEARCH_PROVIDERS else "serper"
+
+
+def search_key(settings: dict[str, Any]) -> str:
+    """The key of the backend ``search_provider`` picked ("" = web.search isn't configured)."""
+    return settings.get(f"{search_provider(settings)}_api_key") or ""
+
+
+def _fmt_keenable(data: dict[str, Any]) -> str:
+    out: list[str] = []
+    for i, r in enumerate(data.get("results") or [], 1):
+        line = f"{i}. **{r.get('title', '')}**\n   {r.get('url', '')}"
+        if r.get("published_at"):
+            line += f"\n   {r['published_at']}"
+        if r.get("snippet"):
+            line += f"\n   {r['snippet']}"
+        out.append(line)
+    return "\n\n".join(out) or "No results."
+
+
+async def _keenable_search(key: str, args: dict[str, Any]) -> dict[str, Any] | str:
+    kind = args.get("type") or "search"
+    if kind != "search":
+        return {"text": f"type='{kind}' needs Serper; Keenable (web.search_provider) does web search only.", "is_error": True}
+    payload: dict[str, Any] = {"query": args["query"], "max_results": min(int(args.get("num") or 8), 20)}
+    if args.get("tbs") in _TBS_RECENCY:
+        payload["published_after"] = _TBS_RECENCY[args["tbs"]]
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        r = await client.post(KEENABLE_SEARCH, headers={"X-API-Key": key, "Content-Type": "application/json"}, content=json.dumps(payload))
+    if r.status_code != 200:
+        return {"text": f"Keenable error {r.status_code}: {r.text[:500]}", "is_error": True}
+    return _fmt_keenable(r.json())
+
+
 def web_toolset(settings: dict[str, Any]) -> list[ToolSpec]:
     """``settings`` is the ``web`` section of Atrium's settings."""
+    provider = search_provider(settings)
     serper_key = settings.get("serper_api_key") or ""
+    keenable_key = settings.get("keenable_api_key") or ""
     jina_key = settings.get("jina_api_key") or ""
     tools: list[ToolSpec] = []
 
     async def search(args: dict[str, Any]) -> dict[str, Any] | str:
+        if provider == "keenable":
+            if not keenable_key:
+                return {"text": "web search is not configured: web.search_provider is keenable, set KEENABLE_API_KEY (or the key in Atrium settings).", "is_error": True}
+            return await _keenable_search(keenable_key, args)
         if not serper_key:
             return {"text": "web search is not configured: set SERPER_API_KEY (or the key in Atrium settings).", "is_error": True}
         kind = args.get("type") or "search"
@@ -94,7 +145,10 @@ def web_toolset(settings: dict[str, Any]) -> list[ToolSpec]:
         ToolSpec(
             name="search",
             description=(
-                "Search the web (Google results via Serper). Returns titles, links and snippets. "
+                "Search the web (Keenable). Returns titles, links and snippets. Only type='search' is available; "
+                "gl, hl and page are ignored. tbs: qdr:d|qdr:w|qdr:m|qdr:y limits recency."
+                if provider == "keenable"
+                else "Search the web (Google results via Serper). Returns titles, links and snippets. "
                 "Use type='news' for recent news, 'scholar' for papers. tbs: qdr:d|qdr:w|qdr:m|qdr:y limits recency."
             ),
             input_schema={

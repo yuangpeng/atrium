@@ -1004,7 +1004,7 @@ class CodexLiveSession(LiveSession):
             out.append({
                 "type": "namespace",
                 "name": NS_ALIAS.get(ns, ns),
-                "description": {"board": "Atrium's shared project board", "web": "Web search (Serper) and page fetch (Jina Reader)",
+                "description": {"board": "Atrium's shared project board", "web": "Web search (Serper or Keenable) and page fetch (Jina Reader)",
                                 "graph": "Atrium's commit-graph view", "review": "Atrium's code review: findings and drafts for the human"}.get(ns, ns),
                 "tools": [{"type": "function", "name": t.name, "description": t.description, "inputSchema": t.input_schema} for t in specs],
             })

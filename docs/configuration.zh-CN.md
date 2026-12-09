@@ -68,7 +68,7 @@ TODO agent 自动运行。有三样要用你自己的 key，没有 key 时是关
 }
 ```
 
-- `web`：`web.search` 用 [Serper](https://serper.dev) 的 key；[Jina Reader](https://jina.ai/reader) 的 key 提高
+- `web`：`web.search` 用 [Serper](https://serper.dev) 的 key（或设 `"search_provider": "keenable"`，在 `keenable_api_key` 填 [Keenable](https://docs.keenable.ai) 的 key）；[Jina Reader](https://jina.ai/reader) 的 key 提高
   `web.fetch` 的频率限制（见 [Web 工具](#web-工具与-mcp-服务器)）。
 - `voice` 和 `completion`：一台同时提供这两个模型的 OpenAI 兼容服务器。Doubao Seed 2.1 Lite 听录音（走
   `/v1/chat/completions`）；gpt-6-luna 改写听到的内容（走 `/v1/responses`），也给出代码建议（走
@@ -339,9 +339,11 @@ TODO；需要你处理时，它会报告等你。harness、模型和 effort 在 
 
 | Key | 默认值 | 说明 |
 |---|---|---|
+| `web.search_provider` | `"serper"` | `web.search` 用的后端：`"serper"` 或 `"keenable"`。 |
 | `web.serper_api_key` | `""` | `web.search` 用的 [Serper](https://serper.dev) key。`SERPER_API_KEY` 优先。 |
+| `web.keenable_api_key` | `""` | `web.search_provider` 为 `"keenable"` 时 `web.search` 用的 [Keenable](https://docs.keenable.ai) key。`KEENABLE_API_KEY` 优先。Keenable 只做网页搜索：`type` 的 news / scholar、`gl`、`hl`、`page` 需要 Serper；`tbs` 时间筛选保留。 |
 | `web.jina_api_key` | `""` | 可选的 [Jina Reader](https://jina.ai/reader) key，提高 `web.fetch` 的频率限制。`JINA_API_KEY` 优先。 |
-| `web.replace_builtin_web_tools` | `true` | 让 agent 用 Atrium 的 web 工具代替自带的：Claude Code 去掉 WebFetch，有 Serper key 时再去掉 WebSearch；Antigravity 同样去掉 `read_url_content` 和 `search_web`。Codex 自带的网页搜索在它的 `config.toml` 里设置；Grok Build 保留它的 `web_search`。 |
+| `web.replace_builtin_web_tools` | `true` | 让 agent 用 Atrium 的 web 工具代替自带的：Claude Code 去掉 WebFetch，搜索后端有 key 时再去掉 WebSearch；Antigravity 同样去掉 `read_url_content` 和 `search_web`。Codex 自带的网页搜索在它的 `config.toml` 里设置；Grok Build 保留它的 `web_search`。 |
 | `mcp_servers` | `{}` | 给 Claude Code、Antigravity 和 Grok Build agent 用的 MCP 服务器：见 [MCP 服务器](#mcp-服务器)。 |
 
 ### 语音输入
@@ -585,7 +587,7 @@ $CLAUDE auth status
   `env.CLAUDE_CODE_EFFORT_LEVEL`，没有的话是 `effortLevel`。选定的 effort 优先于这两者。
 - **增加**：追加到 Claude Code 系统提示词末尾的看板协议；Atrium 的工具（`mcp__board__*`、`mcp__web__*`）；
   Atrium `mcp_servers` 里的服务器；`~/.atrium/uploads`（附件）的读取权限。
-- **去掉**：开启 `web.replace_builtin_web_tools` 时去掉 WebFetch；有 Serper key 时再去掉 WebSearch。
+- **去掉**：开启 `web.replace_builtin_web_tools` 时去掉 WebFetch；搜索后端（`web.search_provider`）有 key 时再去掉 WebSearch。
 - **API 地址**，在 `capture.enabled` 开启时：`ANTHROPIC_BASE_URL` 指向 Atrium 的抓包代理，再由代理把每次调用
   转发到你配置里的地址（见[请求抓取](#请求抓取)）。`NO_PROXY` 会加上回环地址，好让 CLI 直接连到代理；
   `ATRIUM_CAPTURE_URL` / `ATRIUM_CAPTURE_UPSTREAM` 记下替换了什么。调用发往 Anthropic 自己的 API 时，还会设
@@ -748,7 +750,7 @@ Atrium 的环境变量里。Antigravity 的条款规定 Google 账号登录只�
 - **增加**：Antigravity 自家应用会加载的指令文件（见[下文](#给-agent-的指令文件)），因为 SDK 的运行时不加载
   它们；Atrium 的工具，命名为 `<namespace>_<tool>`（`board_status`、`web_search` 等）；Atrium `mcp_servers`
   里的服务器（Antigravity 的 `mcp_config.json` 文件不会被读取）。
-- **去掉**：开启 `web.replace_builtin_web_tools` 时去掉 `read_url_content`；有 Serper key 时再去掉 `search_web`。
+- **去掉**：开启 `web.replace_builtin_web_tools` 时去掉 `read_url_content`；搜索后端（`web.search_provider`）有 key 时再去掉 `search_web`。
 - **端点地址**，在 `capture.enabled` 开启时：Gemini 端点的 base URL 指向 Atrium 的抓包代理，再由代理转发到你的
   地址（见[请求抓取](#请求抓取)）。
 - **对话何时压缩**：Atrium 知道模型窗口时，在窗口的 72% 处：自定义模型看它的 `maxTokens`（见上文），不是自定义
@@ -911,7 +913,7 @@ Claude Code 的配置可以在 `env` 里另加变量；Antigravity 配置的 `en
 | `ATRIUM_HOME` | Atrium 存放配置和状态的目录（默认 `~/.atrium`）。 |
 | `ATRIUM_HOST`、`ATRIUM_PORT` | `--host`（`127.0.0.1`）和 `--port`（`8787`）的默认值；`make run PORT=8790` 可以设置端口。所有页面、API 调用和 WebSocket 都要先登录（见 [README → Login](../README.md#login)）；跨网络访问时，请在前面加一层 HTTPS。 |
 | `ATRIUM_URL` | 点击通知时打开的地址（默认是 Atrium 当前服务的地址）。 |
-| `SERPER_API_KEY`、`JINA_API_KEY` | web 工具的 key；优先于 `settings.json`。 |
+| `SERPER_API_KEY`、`KEENABLE_API_KEY`、`JINA_API_KEY` | web 工具的 key；优先于 `settings.json`。 |
 | `CLAUDE_CONFIG_DIR` | Claude Code 的目录（默认 `~/.claude`）：它的配置和对话记录。 |
 | `CODEX_HOME` | Codex 的目录（默认 `~/.codex`）：`config.toml`、登录信息、对话线程。 |
 | `GEMINI_API_KEY`、`GOOGLE_GEMINI_BASE_URL`、Vertex AI 的变量 | Antigravity 用的，在它配置文件的 `env` 没有设置时生效（见 [Antigravity](#antigravity)）。 |

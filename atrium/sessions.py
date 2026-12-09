@@ -29,7 +29,7 @@ from .changes import apply_patch, apply_replacements
 from .fs import read_text
 from .harness.base import Attachment, Compaction, FileEdit, ForkPoint, Item, LiveSession, LiveSpec, Rewind, SessionSummary, SubagentSummary
 from .harness.util import upload_url
-from .mcp.web import WEB_SERVER, web_toolset
+from .mcp.web import WEB_SERVER, search_key, web_toolset
 from .notify import notifier
 from .project import Project
 from .review import REVIEW_AGENT_ALLOWED_TOOLS, REVIEW_AGENT_DISALLOWED_TOOLS, REVIEW_SERVER, review_language, review_toolset
@@ -152,7 +152,7 @@ class SessionManager:
         disallowed: list[str] = []
         if web.get("replace_builtin_web_tools"):
             disallowed.append("WebFetch")
-            if web.get("serper_api_key"):
+            if search_key(web):
                 disallowed.append("WebSearch")
         toolsets = {WEB_SERVER: web_toolset(web)}
         allowed = [f"mcp__{WEB_SERVER}__search", f"mcp__{WEB_SERVER}__fetch"]

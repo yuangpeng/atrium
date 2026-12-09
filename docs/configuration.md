@@ -74,7 +74,8 @@ off until they have them: Atrium's web search, voice input and Tab completion. T
 }
 ```
 
-- `web`: a [Serper](https://serper.dev) key for `web.search`; a [Jina Reader](https://jina.ai/reader) key raises
+- `web`: a [Serper](https://serper.dev) key for `web.search` (or, with `"search_provider": "keenable"`, a
+  [Keenable](https://docs.keenable.ai) key in `keenable_api_key`); a [Jina Reader](https://jina.ai/reader) key raises
   `web.fetch`'s rate limits ([Web tools](#web-tools-and-mcp-servers)).
 - `voice` and `completion`: an OpenAI-compatible server with both models. Doubao Seed 2.1 Lite hears the recording
   (through `/v1/chat/completions`); gpt-6-luna refines what it heard (`/v1/responses`) and suggests code
@@ -365,9 +366,11 @@ These reach agents started afterwards (or woken up after `sessions.idle_close_mi
 
 | Key | Default | |
 |---|---|---|
+| `web.search_provider` | `"serper"` | The backend `web.search` uses: `"serper"` or `"keenable"`. |
 | `web.serper_api_key` | `""` | [Serper](https://serper.dev) key for `web.search`. `SERPER_API_KEY` wins. |
+| `web.keenable_api_key` | `""` | [Keenable](https://docs.keenable.ai) key for `web.search` when `web.search_provider` is `"keenable"`. `KEENABLE_API_KEY` wins. Keenable does web search only, so `type` news / scholar, `gl`, `hl` and `page` need Serper; `tbs` recency is kept. |
 | `web.jina_api_key` | `""` | Optional [Jina Reader](https://jina.ai/reader) key: higher rate limits for `web.fetch`. `JINA_API_KEY` wins. |
-| `web.replace_builtin_web_tools` | `true` | Agents use Atrium's web tools instead of their own: Claude Code goes without WebFetch, and without WebSearch when there is a Serper key; Antigravity likewise without `read_url_content` and `search_web`. Codex's own web search is set in its `config.toml`; Grok Build keeps its `web_search`. |
+| `web.replace_builtin_web_tools` | `true` | Agents use Atrium's web tools instead of their own: Claude Code goes without WebFetch, and without WebSearch when the search backend has its key; Antigravity likewise without `read_url_content` and `search_web`. Codex's own web search is set in its `config.toml`; Grok Build keeps its `web_search`. |
 | `mcp_servers` | `{}` | Your MCP servers for Claude Code, Antigravity and Grok Build agents: see [MCP servers](#mcp-servers). |
 
 ### Voice input
@@ -645,8 +648,8 @@ model picker's *Default* shows what `ANTHROPIC_MODEL`, else `model`, resolves to
 - **additions**: the board protocol, appended to Claude Code's system prompt; Atrium's tools
   (`mcp__board__*`, `mcp__web__*`); the servers in Atrium's `mcp_servers`; read access to
   `~/.atrium/uploads` (attachments).
-- **removals**, when `web.replace_builtin_web_tools` is on: WebFetch, and WebSearch when there is a
-  Serper key.
+- **removals**, when `web.replace_builtin_web_tools` is on: WebFetch, and WebSearch when the search
+  backend (`web.search_provider`) has its key.
 - the **API's address**, while `capture.enabled` is on: `ANTHROPIC_BASE_URL` points at Atrium's capture
   proxy, which sends each call on to the address your settings give ([Request capture](#request-capture)).
   `NO_PROXY` gets the loopback addresses added, so that the CLI reaches the proxy directly, and
@@ -824,7 +827,7 @@ Custom models still go to their own endpoint.
   since the SDK's runtime doesn't; Atrium's tools, named `<namespace>_<tool>` (`board_status`,
   `web_search`…); the servers in Atrium's `mcp_servers` — Antigravity's `mcp_config.json` files aren't read.
 - **removals**, when `web.replace_builtin_web_tools` is on: `read_url_content`, and `search_web` when
-  there is a Serper key.
+  the search backend (`web.search_provider`) has its key.
 - the **endpoint's address**, while `capture.enabled` is on: the Gemini endpoint's base URL points at
   Atrium's capture proxy, which sends each call on to yours ([Request capture](#request-capture)).
 - **when the conversation is compacted**: at 72% of the model's window, where Atrium knows it: a custom
@@ -1001,7 +1004,7 @@ proxy the agents need. Claude Code's settings can add variables of their own und
 | `ATRIUM_HOME` | Where Atrium keeps its settings and state (default `~/.atrium`). |
 | `ATRIUM_HOST`, `ATRIUM_PORT` | Defaults for `--host` (`127.0.0.1`) and `--port` (`8787`); `make run PORT=8790` sets the port. Every page, API call and WebSocket needs a login ([README → Login](../README.md#login)); across a network, put HTTPS in front. |
 | `ATRIUM_URL` | The address notification links open (default: the one Atrium serves on). |
-| `SERPER_API_KEY`, `JINA_API_KEY` | The web tools' keys; they win over `settings.json`. |
+| `SERPER_API_KEY`, `KEENABLE_API_KEY`, `JINA_API_KEY` | The web tools' keys; they win over `settings.json`. |
 | `CLAUDE_CONFIG_DIR` | Claude Code's directory (default `~/.claude`): its settings and transcripts. |
 | `CODEX_HOME` | Codex's (default `~/.codex`): `config.toml`, the login, threads. |
 | `GEMINI_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, Vertex AI's variables | Antigravity's, where its settings file's `env` doesn't set them ([Antigravity](#antigravity)). |

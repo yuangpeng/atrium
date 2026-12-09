@@ -126,7 +126,7 @@ A project-centric workbench for coding agents — Claude Code, Codex, Antigravit
      the graph through a `graph.set_view` tool — "simplify the graph to what matters". Worktrees:
      create / remove, start an agent directly in a new worktree. A repository created later
      (`git init` in a terminal, or the button in the Git tab) is picked up live.
-4. **MCP.** `web.search` (Serper) and `web.fetch` (Jina Reader) are mounted into every agent —
+4. **MCP.** `web.search` (Serper, or Keenable with `web.search_provider`) and `web.fetch` (Jina Reader) are mounted into every agent —
    Claude sees them as `mcp__web__search` / `mcp__web__fetch` (optionally replacing the built-in
    WebSearch/WebFetch); Codex reserves the `web` namespace, so there they are `internet.search` /
    `internet.fetch`; Antigravity names Atrium's tools `<namespace>_<tool>` (`web_search`,
@@ -236,6 +236,7 @@ settings, and the steps for an agent to set them up for you.
 make install          # python venv + npm deps
 make build            # build the UI into atrium/static
 export SERPER_API_KEY=...   # optional: web.search
+# or: KEENABLE_API_KEY=... with "web": {"search_provider": "keenable"} in ~/.atrium/settings.json
 export JINA_API_KEY=...     # optional: higher rate limits for web.fetch
 make run              # → http://127.0.0.1:8787   (or: .venv/bin/atrium ~/code/myproject)
 ```
