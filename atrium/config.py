@@ -115,7 +115,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     },
     # Atrium's web tools (exposed to every agent as web.search / web.fetch)
     "web": {
+        "search_provider": "serper",  # web.search's backend: "serper" or "keenable"
         "serper_api_key": "",  # env SERPER_API_KEY wins
+        "keenable_api_key": "",  # env KEENABLE_API_KEY wins (used when search_provider is "keenable")
         "jina_api_key": "",  # env JINA_API_KEY wins (optional, raises rate limits)
         "replace_builtin_web_tools": True,
     },
@@ -163,7 +165,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ui": {"theme": "system", "auto_save": True, "completion": True, "steer": True},
 }
 
-_ENV_SECRETS = {("web", "serper_api_key"): "SERPER_API_KEY", ("web", "jina_api_key"): "JINA_API_KEY"}
+_ENV_SECRETS = {
+    ("web", "serper_api_key"): "SERPER_API_KEY",
+    ("web", "keenable_api_key"): "KEENABLE_API_KEY",
+    ("web", "jina_api_key"): "JINA_API_KEY",
+}
 _SECRETS = (*_ENV_SECRETS, ("voice", "api_key"), ("completion", "api_key"))  # public_settings says only whether they're set (⚙ Settings shows the raw file)
 
 # flat keys of the first version → nested paths
