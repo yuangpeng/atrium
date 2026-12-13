@@ -792,7 +792,10 @@ counts as a model id on Google's API, which then gets this file's key. A custom 
   runtime's count of the context, which can run about a fifth below the model's. Without it, the runtime
   compacts at its own 256,000 tokens, which have come with calls of up to 325,000: a model whose window is
   under 400,000 tokens needs `maxTokens`, and a larger one needs it to use the rest.
-- `modelFeatures.supportsThinking: false`: no thinking level is sent; the effort picker does nothing.
+- `efforts`: optional list of supported reasoning efforts (subset of `minimal`, `low`, `medium`, `high`,
+  `xhigh`, where `xhigh` maps to Gemini's `extra_high`). Defaults to all five levels.
+- `modelFeatures.supportsThinking: false`: no thinking level is sent, and the effort picker is hidden for
+  that model.
 - `modelFeatures.supportsImages: false`: attached images go by path only, not as images.
 
 **Which model**: the agent's pick (`harnesses.antigravity.model` for new agents), else the file's

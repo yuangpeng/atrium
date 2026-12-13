@@ -65,7 +65,15 @@ PERMISSION_MODES = [
     {"id": "accept-edits", "label": "Accept edits"},
     {"id": "always-proceed", "label": "Always proceed"},
 ]
-EFFORTS = ["minimal", "low", "medium", "high"]  # Gemini thinking levels
+EFFORTS = ["minimal", "low", "medium", "high", "xhigh"]  # Gemini thinking levels ("xhigh" maps to ThinkingLevel.EXTRA_HIGH)
+_THINKING_LEVELS = {
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "extra_high",
+    "extra_high": "extra_high",
+}
 DEFAULT_MODEL = "gemini-3.8-flash"  # the SDK's default (google.antigravity.models.DEFAULT_MODEL)
 IMAGE_MODEL = "gemini-3.1-flash-lite-image"  # the SDK's image model (generate_image)
 GEMINI_API = "https://generativelanguage.googleapis.com"  # the Gemini API's own address (an endpoint with no base URL)
@@ -355,6 +363,15 @@ class ModelChoice:
     images: bool = True  # takes images (modelFeatures.supportsImages)
     window: int | None = None  # context window, in tokens (maxTokens); None: unknown (a relay's model without maxTokens)
     key: str | None = None  # a model provider's (providers.py): its key, in place of any the settings file has
+    efforts: tuple[str, ...] = tuple(EFFORTS)  # supported effort levels for this model
+
+
+def _normalize_effort(effort: str | None) -> str | None:
+    """Canonical effort name ("extra_high" -> "xhigh"); preserves empty as None."""
+    raw = (effort or "").strip().lower()
+    if not raw:
+        return None
+    return "xhigh" if raw == "extra_high" else raw
 
 
 def parse_model_name(name: str) -> tuple[str | None, str]:
@@ -399,6 +416,24 @@ def _max_tokens(key: str, m: dict[str, Any]) -> int | None:
     return None
 
 
+def _model_efforts(m: dict[str, Any]) -> tuple[str, ...]:
+    """Thinking levels accepted by a custom model (``efforts`` list, else ``EFFORTS``; ``()`` if thinking is disabled)."""
+    feats = m.get("modelFeatures")
+    feats = feats if isinstance(feats, dict) else {}
+    if feats.get("supportsThinking") is False:
+        return ()
+    raw = m.get("efforts")
+    if isinstance(raw, list):
+        out: list[str] = []
+        for item in raw:
+            lvl = _normalize_effort(str(item))
+            if lvl in EFFORTS and lvl not in out:
+                out.append(lvl)
+        if out:
+            return tuple(out)
+    return tuple(EFFORTS)
+
+
 def resolve_model(pick: str | None) -> ModelChoice:
     """Atrium's pick, else the settings file's ``model``, else the SDK's default. Either can name a custom
     model (by key or label), a model id, or one of the CLI's labels ("Gemini 3.8 Flash (High)"); Atrium's pick
@@ -416,7 +451,7 @@ def resolve_model(pick: str | None) -> ModelChoice:
             feats = feats if isinstance(feats, dict) else {}
             return ModelChoice(model=model, base_url=base, label=str(m.get("label") or f"Custom Model: {model}"),
                                thinking=feats.get("supportsThinking") is not False, images=feats.get("supportsImages") is not False,
-                               window=_max_tokens(key, m))
+                               window=_max_tokens(key, m), efforts=_model_efforts(m))
     base, model = parse_model_name(name)
     if " " in model:  # a built-in model's label, as the CLI saves "/model": "Gemini 3.8 Flash (High)" → gemini-3.8-flash
         model = re.sub(r"\s*\(.*\)$", "", model).strip().lower().replace(" ", "-")
@@ -491,7 +526,12 @@ def model_targets(model: str | None, effort: str | None, capture: Any = None, se
             return types.VertexEndpoint(project=project, location=location, base_url=vbase, options=options)
         return types.VertexEndpoint(api_key=setting_env("GOOGLE_API_KEY"), base_url=vbase, options=options)  # express mode
 
-    level = types.GeminiModelOptions(thinking_level=types.ThinkingLevel(effort)) if effort in EFFORTS and choice.thinking else None
+    norm = _normalize_effort(effort)
+    wire = _THINKING_LEVELS.get(norm or "")
+    if wire and choice.thinking and (not choice.efforts or norm in choice.efforts):
+        level = types.GeminiModelOptions(thinking_level=types.ThinkingLevel(wire))
+    else:
+        level = None
     return [
         types.ModelTarget(name=choice.model, types=[types.ModelType.TEXT], endpoint=endpoint(level)),
         types.ModelTarget(name=IMAGE_MODEL, types=[types.ModelType.IMAGE], endpoint=endpoint(None)),
@@ -1681,7 +1721,7 @@ class AntigravityLiveSession(LiveSession):
         self.session_id = spec.session_id or uuid.uuid4().hex  # the runtime takes ids of 32+ [a-zA-Z0-9-]
         self.state = "starting"
         self.model = spec.model or None
-        self.effort = spec.effort or None
+        self.effort = _normalize_effort(spec.effort)
         self.mode = spec.permission_mode or "always-proceed"
         self._agent: Any = None
         self._choice = resolve_model(self.model)  # the model and its endpoint, as of the runtime's start
@@ -1731,12 +1771,19 @@ class AntigravityLiveSession(LiveSession):
         self.mode = mode  # the pre-tool hook reads it for every call
 
     async def set_model(self, model: str | None) -> None:
-        if (model or None) != self.model:
-            self.model, self._stale = model or None, True
+        model = model or None
+        if model != self.model:
+            self.model, self._stale = model, True
+            choice = resolve_model(self.model)
+            if not choice.thinking:
+                self.effort = None
+            elif self.effort and choice.efforts and self.effort not in choice.efforts:
+                self.effort = choice.efforts[-1] if self.effort == "xhigh" else choice.efforts[0]
 
     async def set_effort(self, effort: str | None) -> None:
-        if (effort or None) != self.effort:
-            self.effort, self._stale = effort or None, True
+        effort = _normalize_effort(effort)
+        if effort != self.effort:
+            self.effort, self._stale = effort, True
 
     def resolve_permission(self, request_id: str, decision: dict[str, Any]) -> bool:
         fut = self._pending.get(request_id)
@@ -1844,10 +1891,11 @@ class AntigravityLiveSession(LiveSession):
         c = self._choice
         mode = next((m["label"] for m in PERMISSION_MODES if m["id"] == self.mode), self.mode)
         via = f" via {urllib.parse.urlsplit(c.base_url).netloc}" if c.base_url else ""
+        eff = self.effort if (self.effort and c.thinking and (not c.efforts or self.effort in c.efforts)) else None
         self.emit({
             "kind": "system", "id": f"init-{self.session_id}-{int(time.time() * 1000)}", "subtype": "init",
-            "text": f"{what} · Antigravity · model {c.model}{via}" + (f" · effort {self.effort}" if self.effort else "") + f" · {mode}",
-            "model": c.model, "effort": self.effort, "permission_mode": self.mode,
+            "text": f"{what} · Antigravity · model {c.model}{via}" + (f" · effort {eff}" if eff else "") + f" · {mode}",
+            "model": c.model, "effort": eff, "permission_mode": self.mode,
         })
 
     def _content(self, text: str, attachments: list[Attachment]) -> list[Any]:
@@ -2127,8 +2175,11 @@ class AntigravityHarness(Harness):
     async def catalog(self) -> dict[str, Any]:
         d = self.describe()
         c = resolve_model(None)  # what a session gets when Atrium doesn't pick: the settings file's model
-        d["models"] = [{"id": "", "label": f"Default ({c.label})", "resolves_to": c.model, "efforts": EFFORTS}] + [
-            {"id": key, "label": str(m.get("label") or key), "efforts": EFFORTS} for key, m in custom_models().items()]
+        d["models"] = [{"id": "", "label": f"Default ({c.label})", "resolves_to": c.model, "efforts": list(c.efforts)}] + [
+            {"id": key, "label": str(m.get("label") or key), "resolves_to": parse_model_name(m["modelName"])[1],
+             "efforts": list(_model_efforts(m))}
+            for key, m in custom_models().items()
+        ]
         d["config_model"], d["config_effort"] = c.model, None
         return d
 

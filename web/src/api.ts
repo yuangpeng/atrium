@@ -3,6 +3,7 @@
 export interface HarnessModel {
   id: string; // a model provider's: "@<provider>/<model id>"
   label: string;
+  resolves_to?: string;
   description?: string | null;
   efforts?: string[];
   default_effort?: string | null;

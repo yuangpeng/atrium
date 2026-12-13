@@ -188,13 +188,13 @@ function matchOwnModel(harness: Harness, raw: string) {
   const leafBase = leaf.split(/[:[]/)[0]!;
   const cands = [raw, base, leaf, leafBase];
   for (const c of cands) {
-    const hit = own.find((m) => m.id === c);
+    const hit = own.find((m) => m.id === c || m.resolves_to === c);
     if (hit) return hit;
   }
   for (const c of cands) {
     const undated = c.replace(/-\d{4}-\d{2}-\d{2}$/, "");
     if (undated !== c) {
-      const hit = own.find((m) => m.id === undated);
+      const hit = own.find((m) => m.id === undated || m.resolves_to === undated);
       if (hit) return hit;
     }
   }
@@ -205,19 +205,23 @@ function matchOwnModel(harness: Harness, raw: string) {
 function catalogModel(harness: Harness | undefined, id: string | null | undefined) {
   if (!harness || !id) return undefined;
   const base = id.split(/[:[]/)[0];
-  return harness.models.find((m) => m.id && m.id === id) ?? harness.models.find((m) => m.id && m.id === base);
+  return (
+    harness.models.find((m) => m.id && m.id === id) ??
+    harness.models.find((m) => m.id && m.id === base) ??
+    harness.models.find((m) => m.id && m.resolves_to === id)
+  );
 }
 
 /** Effort levels for a model: its own list from the catalog (matching a provider's underlying model too), else the harness's. */
 export function effortOptions(harness: Harness | undefined, model: string | null | undefined): string[] {
   if (!harness) return [];
   const m = catalogModel(harness, model);
-  if (m?.efforts?.length) return m.efforts;
+  if (m?.efforts !== undefined) return m.efforts;
   const ref = providerRef(model);
   const underlying = ref ? matchOwnModel(harness, ref.model) : undefined;
-  if (underlying?.efforts?.length) return underlying.efforts;
+  if (underlying?.efforts !== undefined) return underlying.efforts;
   const head = !m ? harness.models.find((x) => x.id === "") : undefined;
-  return head?.efforts?.length ? head.efforts : harness.efforts;
+  return head?.efforts !== undefined ? head.efforts : harness.efforts;
 }
 
 const PERSISTENT = "persistent";
