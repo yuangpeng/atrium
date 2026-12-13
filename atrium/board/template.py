@@ -56,6 +56,8 @@ h2 .count{font:500 12px var(--sans);color:var(--muted);background:var(--bg2);bor
 .agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
 .tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px 12px;display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:border-color .15s, box-shadow .15s;position:relative}
 .tile:hover{border-color:var(--line2);box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.tile.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 2px 10px rgba(217,119,87,.14)}
+.tile.active:hover{border-color:var(--accent)}
 .tile .row{display:flex;align-items:center;gap:8px}
 .tile .name{font:600 14.5px/1.3 var(--sans);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .doing{color:var(--text2);font-size:13.5px;min-height:20px}
@@ -74,6 +76,7 @@ details.agents-archived{border:0;border-radius:0;padding:0;margin:14px 0 0}
 .archived-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
 .arch-tile{display:flex;align-items:center;gap:8px;min-width:0;background:var(--bg2);border:1px dashed var(--line2);border-radius:12px;padding:9px 10px 9px 12px;transition:border-color .15s,background .15s}
 .arch-tile[data-session]{cursor:pointer}
+.arch-tile.active{border-color:var(--accent);border-style:solid;background:var(--panel)}
 @media (hover:hover){.arch-tile:hover{background:var(--panel)}}
 .arch-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .arch-row{display:flex;align-items:center;gap:6px;min-width:0}
@@ -353,7 +356,7 @@ JS = r"""
   // document), and a push brings in just the parts of it that changed. Its cards come in the order they came, the newest
   // showing; ‹ › and the list behind the count bring in another from its template. One picked there stays while the page
   // is open, and a dot on › then says that a newer one came
-  var view = null, homeY = 0, built = {}, picked = {}, listed = '';
+  var view = null, homeY = 0, built = {}, picked = {}, listed = '', activeSid = null, pendingNav = null;
   // the board's own parts, from its top: an agent's card (or the Tracker's overview) may use the same names
   function views(){ return document.querySelector('body > .wrap > .agent-view'); }
   function tpls(){ return [].slice.call(document.querySelectorAll('body > .wrap > [data-region="pages"] > template')); }
@@ -408,7 +411,19 @@ JS = r"""
     all.forEach(function(a){ sel.appendChild(new Option(a[1], a[0], false, a[0] === view)); });
     listed = key;
   }
-  function openPage(sid, again){  // again: the page that was showing, made again (a reload, a new layout) as it was read
+  function markActive(){
+    document.querySelectorAll('.agents > .tile[data-agent]').forEach(function(el){
+      var on = !!activeSid && el.getAttribute('data-agent') === activeSid;
+      el.classList.toggle('active', on);
+      if(on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+    document.querySelectorAll('.archived-list > .arch-tile[data-session]').forEach(function(el){
+      var on = !!activeSid && el.getAttribute('data-session') === activeSid;
+      el.classList.toggle('active', on);
+      if(on) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+  }
+  function openPage(sid, again, notify){  // again: the page that was showing, made again (a reload, a new layout) as it was read
     var t = tpl(sid), v = views();
     if(!t || !v) return false;
     if(!view) homeY = window.pageYOffset;
@@ -420,6 +435,7 @@ JS = r"""
     document.documentElement.setAttribute('data-view', 'agent');
     listAgents(); tick(); repick();
     if(!again) window.scrollTo(0, 0);
+    if(notify && embedded) window.parent.postMessage({type:'atrium:board-select', sessionId: sid}, '*');
     return true;
   }
   function goHome(){
@@ -428,6 +444,20 @@ JS = r"""
     document.documentElement.removeAttribute('data-view');
     views().innerHTML = '';
     window.scrollTo(0, homeY);
+  }
+  // Host → board sync: highlight the open chat's tile on board home, and when navigate is true, follow it onto its
+  // page (or back to board home if the chat is new/archived/not on the board yet, so another agent's page never stays up).
+  function syncSession(sid, navigate){
+    activeSid = sid || null;
+    markActive();
+    if(!navigate){ pendingNav = null; return; }
+    if(!activeSid){ pendingNav = null; goHome(); return; }
+    if(view === activeSid){ pendingNav = null; return; }
+    if(openPage(activeSid)){ pendingNav = null; }
+    else {
+      if(view) goHome();
+      pendingNav = activeSid;
+    }
   }
   // after a push: the open page takes in the parts of it that changed, and the card picked in it stays; an agent that
   // left the board (archived) leaves the board's home showing. y: where it was read, when the push emptied the page
@@ -451,7 +481,10 @@ JS = r"""
     var sel = e.target;
     if(sel.tagName !== 'SELECT' || !own(sel)) return;
     if(sel.closest('.pager')) go(sel.selectedIndex);
-    else if(sel.value && sel.value !== view) openPage(sel.value);  // the list of agents behind the name
+    else if(sel.value && sel.value !== view){ pendingNav = null; openPage(sel.value, false, true); }  // the list of agents behind the name
+  });
+  document.addEventListener('focusin', function(e){
+    if(e.target && e.target.id === 'todo-input') pendingNav = null;
   });
   // board mutations are done by the host (Atrium), which holds the login; the board it pushes back shows the result
   function todo(msg){ msg.type = 'atrium:todo'; window.parent.postMessage(msg, '*'); }
@@ -463,7 +496,7 @@ JS = r"""
   // no <form>: a sandbox without allow-forms drops a form's submit before its submit event
   document.addEventListener('keydown', function(e){
     if(e.target.id === 'todo-input' && e.key === 'Enter' && !e.isComposing && e.keyCode !== 229){ e.preventDefault(); addTodo(); }
-    if(e.key === 'Enter' && e.target.matches && e.target.matches('.agents > .tile[data-agent]')) openPage(e.target.getAttribute('data-agent'));
+    if(e.key === 'Enter' && e.target.matches && e.target.matches('.agents > .tile[data-agent]')){ pendingNav = null; openPage(e.target.getAttribute('data-agent'), false, true); }
     // ← → on a page's ‹ ›, as on them
     var nav = (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) && e.target.closest && e.target.closest('.pager button');
     if(own(nav)){
@@ -472,6 +505,7 @@ JS = r"""
     }
   });
   document.addEventListener('click', function(e){
+    pendingNav = null;
     var t = e.target, nav = t.closest('.pager button');
     if(own(nav)){ go(index() + +nav.getAttribute('data-nav')); return; }
     if(own(t.closest('[data-go="home"]'))){ goHome(); return; }
@@ -493,7 +527,7 @@ JS = r"""
     }
     if(t.closest('a,summary')) return;
     var ag = t.closest('[data-agent]');  // an agent's tile or name: its page
-    if(ag){ openPage(ag.getAttribute('data-agent')); return; }
+    if(ag){ openPage(ag.getAttribute('data-agent'), false, true); return; }
     var el = t.closest('[data-session]');  // its chat (Open chat, a TODO's agent, an agent no longer on the board)
     if(!el || (t.closest('button') && !t.closest('button[data-session]'))) return;
     if(embedded) window.parent.postMessage({type:'atrium:open-session', sessionId: el.getAttribute('data-session')}, '*');
@@ -504,6 +538,7 @@ JS = r"""
   // on the board (its agent archived, the TODO dismissed)
   function words(s){ return String(s || '').split(/\s+/).filter(Boolean).join(' ').toLowerCase(); }
   function focusOn(f){
+    pendingNav = null;
     var el = null, best = null;
     if(f.card){
       // at: when the chat's call was made, a moment before its card: the key's version nearest it, of those not
@@ -575,12 +610,17 @@ JS = r"""
     remember(next);
     refresh(y);
     tick();
-    if(focus) focusOn(focus);
+    markActive();
+    if(focus){ pendingNav = null; focusOn(focus); }
+    else if(pendingNav && pendingNav === activeSid && tpl(pendingNav) && document.activeElement !== document.getElementById('todo-input')){
+      if(openPage(pendingNav)) pendingNav = null;
+    }
   }
   window.addEventListener('message', function(e){
     var d = e.data || {};
     if(d.type === 'atrium:board-html' && d.html) take(d.html, d.focus);
     if(d.type === 'atrium:theme' && d.theme){ document.documentElement.setAttribute('data-theme', d.theme); }
+    if(d.type === 'atrium:sync-session') syncSession(d.sessionId, !!d.navigate);
   });
   if(q.get('view')) openPage(q.get('view'), true);
   if(embedded && q.get('focus')){

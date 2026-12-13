@@ -48,10 +48,12 @@ interface AppState {
   project: ProjectInfo | null;
   sessions: SessionRow[];
   sessionId: string | null;
+  sessionSelectNonce: number; // bumped on explicit chat selection (so re-clicking the open agent in the rail re-syncs the board)
   subagentId: string | null; // a subagent of the selected session, shown read-only in the chat column
   compactionId: string | null; // ... or the part of its conversation a compaction closed, also read-only
   panel: Panel; // the workspace tab (left, always shown)
   chatOpen: boolean; // the chat column (right)
+  boardLink: boolean; // two-way selection sync between chat and board
   pane: Pane; // the one on screen when they take turns (phones); picking an agent shows the chat, a panel the workspace
   railOpen: boolean; // the rail as a drawer over the panes (single layout); going anywhere closes it
   chatWidth: number;
@@ -90,10 +92,12 @@ interface AppState {
   setSessionRoadmap: (sid: string, roadmap: SessionRoadmap | null) => void;
   setRoadmapInferring: (sid: string, inferring: boolean, ifNotEndedSince?: number) => void;
   selectSession: (sid: string | null) => void;
+  syncSession: (sid: string) => boolean; // board → chat sync: switches session without changing pane or forcing chat open
   selectSubagent: (sid: string, aid: string) => void;
   selectCompaction: (sid: string, cid: string) => void;
   setPanel: (p: Panel) => void;
   setChatOpen: (v: boolean) => void;
+  setBoardLink: (v: boolean) => void;
   setPane: (p: Pane) => void;
   setRailOpen: (v: boolean) => void;
   setChatWidth: (w: number) => void;
@@ -182,10 +186,12 @@ export const useApp = create<AppState>((set, get) => {
     project: null,
     sessions: [],
     sessionId: null,
+    sessionSelectNonce: 0,
     subagentId: null,
     compactionId: null,
     panel: PANELS.find((p) => p === localStorage.getItem("atrium.panel")) ?? "board",
     chatOpen: localStorage.getItem("atrium.chatOpen") !== "0",
+    boardLink: localStorage.getItem("atrium.boardLink") !== "0",
     pane: "chat",
     railOpen: false,
     chatWidth: Number(localStorage.getItem("atrium.chatWidth")) || Math.round(Math.min(520, Math.max(400, window.innerWidth * 0.3))),
@@ -281,12 +287,12 @@ export const useApp = create<AppState>((set, get) => {
       clearAllInferTimers();
       set({ railOpen: false });
       if (!pid) {
-        set({ project: null, sessions: [], sessionId: null, subagentId: null, compactionId: null, homeFocus: 0, roadmapInferring: {} });
+        set({ project: null, sessions: [], sessionId: null, sessionSelectNonce: 0, subagentId: null, compactionId: null, homeFocus: 0, roadmapInferring: {} });
         syncUrl(null, null);
         return true;
       }
       const project = await api.project(pid, opened);
-      set({ project, sessions: [], sessionId: null, subagentId: null, compactionId: null, changesSession: null, fileRequest: null, boardRequest: null, forkRequest: null, roadmapInferring: {} });
+      set({ project, sessions: [], sessionId: null, sessionSelectNonce: 0, subagentId: null, compactionId: null, changesSession: null, fileRequest: null, boardRequest: null, forkRequest: null, roadmapInferring: {} });
       syncUrl(pid, null);
       const open = socket.subscribe(`open:${pid}`, () => undefined); // no events: tells the server this page has it open
       const events = socket.subscribe(`project:${pid}`, (msg) => {
@@ -420,17 +426,25 @@ export const useApp = create<AppState>((set, get) => {
 
     selectSession: (sid) => {
       get().setChatOpen(true);
-      set({ sessionId: sid, subagentId: null, compactionId: null, pane: "chat", railOpen: false });
+      set((s) => ({ sessionId: sid, subagentId: null, compactionId: null, pane: "chat", railOpen: false, sessionSelectNonce: s.sessionSelectNonce + 1 }));
       syncUrl(get().project?.id ?? null, sid);
+    },
+    syncSession: (sid) => {
+      const s = get();
+      if (!sid || !s.sessions.some((x) => x.id === sid)) return false;
+      if (s.sessionId === sid) return false;
+      set({ sessionId: sid, subagentId: null, compactionId: null });
+      syncUrl(s.project?.id ?? null, sid);
+      return true;
     },
     selectSubagent: (sid, aid) => {
       get().setChatOpen(true);
-      set({ sessionId: sid, subagentId: aid, compactionId: null, pane: "chat", railOpen: false });
+      set((s) => ({ sessionId: sid, subagentId: aid, compactionId: null, pane: "chat", railOpen: false, sessionSelectNonce: s.sessionSelectNonce + 1 }));
       syncUrl(get().project?.id ?? null, sid, aid);
     },
     selectCompaction: (sid, cid) => {
       get().setChatOpen(true);
-      set({ sessionId: sid, subagentId: null, compactionId: cid, pane: "chat", railOpen: false });
+      set((s) => ({ sessionId: sid, subagentId: null, compactionId: cid, pane: "chat", railOpen: false, sessionSelectNonce: s.sessionSelectNonce + 1 }));
       syncUrl(get().project?.id ?? null, sid, null, cid);
     },
 
@@ -441,6 +455,10 @@ export const useApp = create<AppState>((set, get) => {
     setChatOpen: (v) => {
       localStorage.setItem("atrium.chatOpen", v ? "1" : "0");
       set({ chatOpen: v });
+    },
+    setBoardLink: (v) => {
+      localStorage.setItem("atrium.boardLink", v ? "1" : "0");
+      set({ boardLink: v });
     },
     setPane: (p) => set({ pane: p }),
     setRailOpen: (v) => set({ railOpen: v }),

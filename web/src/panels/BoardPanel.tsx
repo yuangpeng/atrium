@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ExternalLink, FileCode2, History, LayoutDashboard, RefreshCw, RotateCw } from "lucide-react";
+import { Check, ChevronDown, ExternalLink, FileCode2, History, LayoutDashboard, Link2, RefreshCw, RotateCw, Unlink2 } from "lucide-react";
 import { api, BoardPage, ProjectInfo, TrackerStatus } from "../api";
 import { resolvedTheme, useApp, useAppState, type BoardTarget } from "../store";
 import { basename, clsx, fmtDuration, tidyNote, timeAgo } from "../util";
@@ -12,19 +12,56 @@ const dirOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/"))
 
 export function BoardPanel() {
   useTick(15000);
-  const { project, boardVersion, trackerVersion, theme, selectSession, refreshSessions, toast, fsVersion, boardRequest } = useAppState("project", "boardVersion", "trackerVersion", "theme", "selectSession", "refreshSessions", "toast", "fsVersion", "boardRequest");
+  const {
+    project,
+    sessionId,
+    sessionSelectNonce,
+    boardLink,
+    setBoardLink,
+    boardVersion,
+    trackerVersion,
+    theme,
+    selectSession,
+    syncSession,
+    refreshSessions,
+    toast,
+    fsVersion,
+    boardRequest,
+  } = useAppState(
+    "project",
+    "sessionId",
+    "sessionSelectNonce",
+    "boardLink",
+    "setBoardLink",
+    "boardVersion",
+    "trackerVersion",
+    "theme",
+    "selectSession",
+    "syncSession",
+    "refreshSessions",
+    "toast",
+    "fsVersion",
+    "boardRequest",
+  );
   const frame = useRef<HTMLIFrameElement>(null);
   const target = useRef<BoardTarget | null>(null); // where the next push scrolls the board to
-  const [loaded, setLoaded] = useState(false);
+  const lastSynced = useRef<{ pid: string; sessionId: string | null; nonce: number; link: boolean } | null>(null);
+  const fromBoard = useRef<string | null>(null); // session just selected from inside the board: don't force-navigate back
+  const [iframeLoad, setIframeLoad] = useState<{ pid: string | null; seq: number }>({ pid: null, seq: 0 });
   const [tracker, setTracker] = useState<TrackerStatus | null>(null);
   const [repush, setRepush] = useState(0);
   const [page, setPage] = useState<Page | null>(null); // null: the board, which is where the panel starts
   const [pageUrl, setPageUrl] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const pid = project?.id;
+  const loaded = !!pid && iframeLoad.pid === pid;
   const shown = usePanelShown("board");
 
-  useEffect(() => setPage(null), [pid]);
+  useEffect(() => {
+    setPage(null);
+    lastSynced.current = null;
+    fromBoard.current = null;
+  }, [pid]);
 
   // the page's address: asked for each time it is shown (it is a key that expires), and on a reload
   useEffect(() => {
@@ -76,9 +113,27 @@ export function BoardPanel() {
     };
   }, [pid, boardVersion, loaded, repush, shown, boardRequest, page]);
 
+  // chat → board sync: keep the board's active highlight current, and when linked, follow chat selection onto its page
   useEffect(() => {
+    if (!pid || !loaded || !shown || page) return;
+    const prev = lastSynced.current;
+    const sameState =
+      prev !== null &&
+      prev.pid === pid &&
+      prev.sessionId === sessionId &&
+      prev.nonce === sessionSelectNonce &&
+      prev.link === boardLink;
+    const initiatedByBoard = fromBoard.current !== null && fromBoard.current === sessionId && prev?.pid === pid && prev.nonce === sessionSelectNonce;
+    fromBoard.current = null;
+    const navigate = boardLink && !sameState && !initiatedByBoard && !target.current;
+    frame.current?.contentWindow?.postMessage({ type: "atrium:sync-session", sessionId, navigate }, "*");
+    lastSynced.current = { pid, sessionId, nonce: sessionSelectNonce, link: boardLink };
+  }, [pid, loaded, iframeLoad.seq, shown, page, sessionId, sessionSelectNonce, boardLink]);
+
+  useEffect(() => {
+    if (!loaded) return;
     frame.current?.contentWindow?.postMessage({ type: "atrium:theme", theme: resolvedTheme() }, "*");
-  }, [theme]);
+  }, [theme, loaded, iframeLoad.seq]);
 
   useEffect(() => {
     if (!pid || !shown) return;
@@ -123,14 +178,18 @@ export function BoardPanel() {
     };
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
-      if (e.data?.type === "atrium:open-session" && e.data.sessionId) selectSession(e.data.sessionId);
+      if (e.data?.type === "atrium:open-session" && e.data.sessionId) selectSession(String(e.data.sessionId));
+      if (e.data?.type === "atrium:board-select" && e.data.sessionId && useApp.getState().boardLink) {
+        const sid = String(e.data.sessionId);
+        if (syncSession(sid)) fromBoard.current = sid;
+      }
       if (e.data?.type === "atrium:todo") void todo(e.data);
       if (e.data?.type === "atrium:agent") void agent(e.data);
       if (e.data?.type === "atrium:not-on-board") toast(`That ${e.data.todo ? "TODO" : "card"} isn't on the board any more`, "info");
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [selectSession, refreshSessions, pid, toast]);
+  }, [selectSession, syncSession, refreshSessions, pid, toast]);
 
   if (!pid || !project) return null;
   const last = tracker?.runs[0];
@@ -180,6 +239,15 @@ export function BoardPanel() {
           </>
         ) : (
           <>
+        <button
+          className={clsx("icon-btn", boardLink && "active")}
+          aria-pressed={boardLink}
+          onClick={() => setBoardLink(!boardLink)}
+          aria-label={boardLink ? "Linked with chat" : "Link with chat"}
+          data-tip={boardLink ? "Linked with chat — switching chat or board syncs the other. Click to unlink" : "Unlinked from chat — click to keep chat and board in sync"}
+        >
+          {boardLink ? <Link2 size={15} /> : <Unlink2 size={15} />}
+        </button>
         <Popover
           align="right"
           width={360}
@@ -236,7 +304,7 @@ export function BoardPanel() {
         style={page ? { display: "none" } : undefined}
         src={src}
         sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-        onLoad={() => setLoaded(true)}
+        onLoad={() => setIframeLoad((cur) => ({ pid: pid ?? null, seq: cur.seq + 1 }))}
         title="Project board"
       />
       {page &&

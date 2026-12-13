@@ -170,6 +170,8 @@ AUDIT = """([MIN_TAP, inset]) => {
 # wide, then measures the board's page on each.
 WIDE_BOARD = """() => {
   const path = "/data/codes/atrium/.atrium/worktrees/fix-duo_font/no_tools_gpt55_1001_2131_oupai/atrium/board/template.py";
+  const back = document.querySelector('.agent-view [data-go="home"]');
+  if (back) back.click();
   const add = (sel, html, where) => document.querySelector(sel).insertAdjacentHTML(where || "afterbegin", html);
   add(".agents", `<div class="tile" data-agent="wide-check"><div class="row"><span class="dot"></span><span class="name">${path}</span>
     <span class="pill">Working</span></div><div class="doing">Editing ${path}</div><div class="latest"><span class="t">${path}</span>
