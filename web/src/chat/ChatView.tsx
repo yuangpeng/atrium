@@ -1,6 +1,6 @@
 import type { JSX, MouseEvent, ReactNode } from "react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, ArrowUpRight, Brain, ChevronRight, ChevronUp, FoldVertical, GitFork, Goal as GoalIcon, Info, Pencil, Send, Sparkle, Square, X } from "lucide-react";
+import { ArrowUp, ArrowUpRight, Brain, ChevronRight, ChevronUp, FoldVertical, GitFork, Goal as GoalIcon, Info, Moon, Pencil, Send, Sparkle, Square, X } from "lucide-react";
 import { api, EditAt, ForkAt, Item, MoveWorkspace, Queued, SessionSettings, Upload } from "../api";
 import { useApp } from "../store";
 import { EMPTY_REPLY, Workspace, useDrafts } from "../drafts";
@@ -13,7 +13,7 @@ import { BoardToolRow, PermissionCard, PublishTime, ToolRow, isBoardTool, publis
 import { ReviewToolBlock, isReviewTool } from "./ReviewCards";
 import {
   AttachButton, AttachmentTray, ContextRing, EffortPicker, HarnessChip, HarnessPicker, MessageAttachments, ModelChip, ModelPicker, NewWorktreeFields, PendingUpload, PermissionPicker,
-  WorkspaceChip, effortOptions, useAttachments, useChatFloor,
+  WorkspaceChip, effortLabel, effortOptions, modelName, useAttachments, useChatFloor,
 } from "./Composer";
 import { mergeCommands, useAtriumCommands, useSlashCommands, useSlashMenu } from "./SlashMenu";
 import { useVoiceInput } from "./Voice";
@@ -855,6 +855,14 @@ export const ChatView = memo(function ChatView({ pid, sid, cwd, compact, forkabl
       await api.setModel(pid, sid, model);
       setSettings((x) => ({ ...x, model }));
       setSt((s) => ({ ...s, model: null }));
+      const nextTarget = model || defaults.model || harness?.config_model || null;
+      const nextEfforts = effortOptions(harness, nextTarget);
+      if (settings.effort && nextEfforts.length && !nextEfforts.includes(settings.effort)) {
+        const prev = settings.effort;
+        if (await setEffort("")) {
+          toast(`${effortLabel(prev)} isn't supported by ${modelName(harness, nextTarget)}; effort reset to default`, "info");
+        }
+      }
     } catch (e: any) {
       toast(e.message, "error");
     }
@@ -869,6 +877,7 @@ export const ChatView = memo(function ChatView({ pid, sid, cwd, compact, forkabl
   const defaultModel = (!settings.model && st.model) || defaults.model || harness?.config_model;
   const efforts = effortOptions(harness, shownModel || null);
   const baseEffort = defaults.effort || st.effort || harness?.config_effort; // in effect while no effort is picked
+  const resting = running && items.some((it) => it.kind === "tool" && it.name === "Sleep" && !st.results[it.id]);
   // slash commands: Atrium's own in an agent's chat, then the harness's
   const atrium = useAtriumCommands({
     pid, sid, harness: harness?.id, cwd, running, canFork: harness?.can_fork !== false, efforts, effort: settings.effort || baseEffort || "", setEffort,
@@ -927,11 +936,11 @@ export const ChatView = memo(function ChatView({ pid, sid, cwd, compact, forkabl
               <QueuedMessage key={m.id} m={m} onTakeBack={() => void takeBack(m)} />
             ))}
             {(running || shown.length > 0) && !streaming && pendingList.length === 0 && (
-              <div className="working-line">
+              <div className={clsx("working-line", resting && "resting")}>
                 <span className="spark">
-                  <Sparkle size={15} fill="currentColor" />
+                  {resting ? <Moon size={15} /> : <Sparkle size={15} fill="currentColor" />}
                 </span>
-                Working…
+                {resting ? "Resting… send a message to wake" : "Working…"}
               </div>
             )}
           </div>

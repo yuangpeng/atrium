@@ -2,11 +2,11 @@ import type { JSX } from "react";
 import { memo, useMemo, useState } from "react";
 import {
   ArrowUpRight, Bot, Check, ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, FileDiff, FilePlus2, FileText, GitBranch, GitFork, Globe, Image,
-  LayoutDashboard, Link2, ListTodo, Pencil, Plug, Search, ShieldAlert, Terminal, X,
+  LayoutDashboard, Link2, ListTodo, Moon, Pencil, Plug, Search, ShieldAlert, Terminal, X,
 } from "lucide-react";
 import { ForkAt, Item } from "../api";
 import { useApp } from "../store";
-import { relTo, samePoint } from "../util";
+import { fmtDuration, relTo, samePoint } from "../util";
 import { Markdown, Spinner } from "../components/ui";
 import { ToolMedia } from "../components/FileLinks";
 import { ChatThumb } from "../components/ChatMedia";
@@ -181,6 +181,8 @@ export function toolMeta(name: string, input: Record<string, any>, cwd: string):
       return { icon: <Image size={s} />, label: "View image", brief: p(input.file_path) };
     case "ImageGen":
       return { icon: <Image size={s} />, label: "Generate image", brief: input.prompt || "" };
+    case "Sleep":
+      return { icon: <Moon size={s} />, label: "Rest", brief: fmtDuration(input.duration_ms) || "waiting" };
     case "Permissions":
       return { icon: <ShieldAlert size={s} />, label: "Permissions", brief: JSON.stringify(input).slice(0, 160) };
     case "mcp__graph__set_view":
@@ -289,6 +291,14 @@ function ToolDetail({ tool, result, cwd }: { tool: ToolItem; result?: ResultItem
           {fileLink}
           {result?.is_error && out}
         </>
+      );
+    case "Sleep":
+      return (
+        <div className="muted" style={{ fontSize: 12.5 }}>
+          {result
+            ? result.content
+            : `Waiting ${fmtDuration(inp.duration_ms) || ""} between checks without using model tokens. Send a message to wake early.`}
+        </div>
       );
     default:
       return (

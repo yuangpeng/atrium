@@ -184,7 +184,7 @@ What the new-agent page starts with. The pickers there and in the chat change it
 | `defaults.harness` | `"claude-code"` | The harness the new-agent page starts on: `claude-code`, `codex`, `antigravity` or `grok`. |
 | `harnesses.<harness>.permission_mode` | see [below](#permission-modes) | The mode new agents start in. |
 | `harnesses.<harness>.model` | `""` | `""` = the harness's own default, from its files. Claude Code: `opus`, `sonnet`, `haiku` or a model id; Codex: a model from its list; Antigravity: a model id, or a custom model's key or label; Grok Build: a model from `grok models`, a custom model's key among them. Any of them: a [model provider's](#model-providers) model, `@<provider>/<model id>`. |
-| `harnesses.<harness>.effort` | `""`; Antigravity `"high"` | `""` = the harness's own. Claude Code: `low`, `medium`, `high`, `xhigh`, `max`; Codex: what the model supports (`low` … `xhigh`); Antigravity: Gemini's thinking level, `minimal` … `high` — with `""` no thinking config is sent, so no thoughts come back for the chat to show or the Tracker to read ([below](#antigravity)); Grok Build: the model's levels, for a model that takes one ([below](#grok-build)). |
+| `harnesses.<harness>.effort` | `""`; Antigravity `"high"` | `""` = the harness's own. Claude Code: `low`, `medium`, `high`, `xhigh`, `max`; Codex: what the model supports (`low` … `ultra`, plus `persistent` on models such as `gpt-6.3-astra`); Antigravity: Gemini's thinking level, `minimal` … `high` — with `""` no thinking config is sent, so no thoughts come back for the chat to show or the Tracker to read ([below](#antigravity)); Grok Build: the model's levels, for a model that takes one ([below](#grok-build)). |
 | `harnesses.codex.enabled`, `harnesses.antigravity.enabled`, `harnesses.grok.enabled` | `true` | `false` turns the harness off. |
 | `harnesses.codex.binary` | `""` | Which Codex CLI runs. `""` (or `"codex"`) = the one bundled with Atrium, else `codex` on `PATH`; a path such as `/opt/homebrew/bin/codex` = that one. Takes effect when Codex's app-server starts again: restart Atrium. |
 | `harnesses.grok.binary` | `""` | Which Grok CLI runs. `""` (or `"grok"`) = yours when there is one — `~/.grok/bin/grok`, where xAI's installer puts it, else `grok` on `PATH` — else the one bundled with Atrium; a path = that one. Applies to agents started afterwards. |
@@ -726,6 +726,12 @@ which is Atrium's: export it before you start Atrium.
 - the **provider's address**, while `capture.enabled` is on: the thread's `model_providers.<id>.base_url`
   points at Atrium's capture proxy, which sends each call on to yours ([Request capture](#request-capture)).
   The app-server runs with the loopback addresses added to `NO_PROXY`.
+- **persistent mode** (on models that support it, such as `gpt-6.3-astra`, including through a
+  [model provider](#model-providers)): select the infinity button (**∞**) beside the reasoning slider in
+  the effort picker, set `harnesses.codex.effort` (or `model_reasoning_effort` in `config.toml`) to
+  `"persistent"`, or run `/persistent` / `/persistent <task>` (`/persistent off` turns it off). While
+  Codex waits between checks (`clock.sleep`), the chat shows **Resting** and sending a message wakes it
+  early.
 - the thread's **goal** (`/goal <objective>` in the chat, or the agent's own `create_goal`): the bar over the
   composer shows it, and Codex starts turns on its own until it is achieved. Stopping a turn, and closing the
   agent, pause a goal it is pursuing, as Codex's TUI does when you interrupt it: otherwise it would carry on

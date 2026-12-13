@@ -3,10 +3,10 @@
 // pickers, the workspace menu, the model picker (read-only where the model can't change, as a started agent's harness
 // and workspace), the reasoning-effort slider and the context gauge.
 import type { CSSProperties, DependencyList, RefObject } from "react";
-import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
-  Check, ChevronDown, ClipboardList, FilePen, FileText, FolderGit2, GitBranchPlus, Hand, Paperclip, RotateCcw, Search, Settings2, Shield, ShieldAlert, ShieldCheck, X,
+  Check, ChevronDown, ClipboardList, FilePen, FileText, FolderGit2, GitBranchPlus, Hand, Infinity as InfinityIcon, Paperclip, RotateCcw, Search, Settings2, Shield, ShieldAlert, ShieldCheck, X,
   createLucideIcon,
 } from "lucide-react";
 import { api, Attachment, Harness, HarnessModel, ProjectInfo, SessionRow, Upload } from "../api";
@@ -180,6 +180,27 @@ export function providerRef(id: string | null | undefined): { provider: string; 
   return m ? { provider: m[1]!, model: m[2]! } : null;
 }
 
+/** Match a raw model id (stripping routing tags, "[1m]", provider prefix, or dated suffix) against the harness's own catalog. */
+function matchOwnModel(harness: Harness, raw: string) {
+  const own = harness.models.filter((m) => m.id && !m.provider);
+  const base = raw.split(/[:[]/)[0]!;
+  const leaf = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+  const leafBase = leaf.split(/[:[]/)[0]!;
+  const cands = [raw, base, leaf, leafBase];
+  for (const c of cands) {
+    const hit = own.find((m) => m.id === c);
+    if (hit) return hit;
+  }
+  for (const c of cands) {
+    const undated = c.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+    if (undated !== c) {
+      const hit = own.find((m) => m.id === undated);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
 /** The catalog entry for a model id, also when the id carries a routing tag or "[1m]" ("gpt-6.1-sol:tag"). */
 function catalogModel(harness: Harness | undefined, id: string | null | undefined) {
   if (!harness || !id) return undefined;
@@ -187,14 +208,22 @@ function catalogModel(harness: Harness | undefined, id: string | null | undefine
   return harness.models.find((m) => m.id && m.id === id) ?? harness.models.find((m) => m.id && m.id === base);
 }
 
-/** Effort levels for a model: its own list from the catalog, else the harness's. */
+/** Effort levels for a model: its own list from the catalog (matching a provider's underlying model too), else the harness's. */
 export function effortOptions(harness: Harness | undefined, model: string | null | undefined): string[] {
   if (!harness) return [];
-  const m = catalogModel(harness, model) ?? harness.models.find((x) => x.id === "");
-  return m?.efforts?.length ? m.efforts : harness.efforts;
+  const m = catalogModel(harness, model);
+  if (m?.efforts?.length) return m.efforts;
+  const ref = providerRef(model);
+  const underlying = ref ? matchOwnModel(harness, ref.model) : undefined;
+  if (underlying?.efforts?.length) return underlying.efforts;
+  const head = !m ? harness.models.find((x) => x.id === "") : undefined;
+  return head?.efforts?.length ? head.efforts : harness.efforts;
 }
 
-const EFFORT_LABEL: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", minimal: "Minimal", none: "None" };
+const PERSISTENT = "persistent";
+const EFFORT_LABEL: Record<string, string> = {
+  low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra", persistent: "Persistent", minimal: "Minimal", none: "None",
+};
 export const effortLabel = (e: string) => EFFORT_LABEL[e] ?? e;
 
 /** Effort as bars filled up to the level: one size for every level (the name is in the tooltip and the menu). */
@@ -212,22 +241,29 @@ function EffortBars({ level, levels }: { level: number; levels: number }) {
   );
 }
 
-/** Reasoning effort as a slider (after Codex's). `value` "" = no pick: `base` (from the config files) applies. */
+/** Reasoning effort as a slider (after Codex's), plus an infinity (∞) toggle beside it when the model supports
+ *  Persistent mode (e.g. GPT-6.3 Astra). `value` "" = no pick: `base` (from the config files) applies. */
 export function EffortPicker({ efforts, value, base, onChange, within = ".composer-box" }: { efforts: string[]; value: string; base?: string | null; onChange: (v: string) => void; within?: string }) {
   const [drag, setDrag] = useState<number | null>(null); // stop under the pointer while dragging
   const track = useRef<HTMLDivElement>(null);
+  const prevEffort = useRef<string>(""); // last non-persistent effort, restored when ∞ is toggled off
+  const hasPersistent = efforts.includes(PERSISTENT);
+  const sliderEfforts = useMemo(() => (hasPersistent ? efforts.filter((e) => e !== PERSISTENT) : efforts), [efforts, hasPersistent]);
   const shown = value || base || "";
+  const isPersistent = hasPersistent && shown === PERSISTENT;
+  if (shown && shown !== PERSISTENT) prevEffort.current = shown;
   const [tipProps, tip] = useTip(
     <>
       <div>
         <span className="k">Reasoning effort:</span> {shown ? effortLabel(shown) : "Default"}
       </div>
+      {isPersistent && <div className="k">Keeps working on long-running tasks (uses more tokens)</div>}
       <div className="k">{value ? "custom" : "from config"}</div>
     </>,
   );
   if (!efforts.length) return null;
-  const idx = drag ?? efforts.indexOf(shown);
-  const last = efforts.length - 1;
+  const sliderIdx = drag ?? (isPersistent ? -1 : sliderEfforts.indexOf(shown));
+  const last = Math.max(sliderEfforts.length - 1, 0);
   const frac = (i: number) => (last ? i / last : 0);
   const stopAt = (x: number) => {
     const r = track.current!.getBoundingClientRect();
@@ -235,16 +271,30 @@ export function EffortPicker({ efforts, value, base, onChange, within = ".compos
     return Math.max(0, Math.min(last, Math.round(((x - r.left - pad) / (r.width - 2 * pad)) * last)));
   };
   const pick = (e: string) => e !== shown && onChange(e === base ? "" : e); // picking the config's level drops the override
-  const title = idx >= 0 ? effortLabel(efforts[idx]!) : shown ? effortLabel(shown) : "Effort";
+  const togglePersistent = () => {
+    if (!isPersistent) {
+      pick(PERSISTENT);
+      return;
+    }
+    const target =
+      (prevEffort.current && sliderEfforts.includes(prevEffort.current) ? prevEffort.current : "") ||
+      (base && base !== PERSISTENT ? base : "") ||
+      sliderEfforts[0] ||
+      "";
+    if (!target) onChange("");
+    else pick(target);
+  };
+  const showingPersistent = isPersistent && drag === null;
+  const title = showingPersistent ? effortLabel(PERSISTENT) : sliderIdx >= 0 ? effortLabel(sliderEfforts[sliderIdx]!) : shown ? effortLabel(shown) : "Effort";
   return (
     <Popover
       up
       align="right"
       within={within}
-      width={264}
+      width={hasPersistent ? 284 : 264}
       trigger={(open, toggle) => (
-        <button className={clsx("chip effort-chip", open && "open")} onClick={toggle} aria-label={`Reasoning effort: ${title}`} {...tipProps}>
-          <EffortBars level={efforts.indexOf(shown)} levels={efforts.length} />
+        <button className={clsx("chip effort-chip", isPersistent && "persistent", open && "open")} onClick={toggle} aria-label={`Reasoning effort: ${title}`} {...tipProps}>
+          {isPersistent ? <InfinityIcon size={15} className="effort-inf" aria-hidden /> : <EffortBars level={sliderEfforts.indexOf(shown)} levels={sliderEfforts.length} />}
           <ChevronDown size={12} />
           {tip}
         </button>
@@ -252,48 +302,81 @@ export function EffortPicker({ efforts, value, base, onChange, within = ".compos
     >
       {() => (
         <div className="effort-pop">
-          <div className="effort-title">
-            <EffortBars level={idx} levels={efforts.length} />
+          <div className={clsx("effort-title", showingPersistent && "persistent")}>
+            {showingPersistent ? <InfinityIcon size={16} aria-hidden /> : <EffortBars level={sliderIdx} levels={sliderEfforts.length} />}
             {title}
           </div>
-          <div className="effort-sub">{value ? "Custom" : "Default (from config)"}</div>
-          <button className="icon-btn sm effort-reset" disabled={!value} onClick={() => onChange("")} title={base ? `Reset to ${effortLabel(base)} (from config)` : "Reset"}>
+          <div className="effort-sub">
+            {showingPersistent
+              ? value
+                ? "Long-running mode · uses more tokens"
+                : "Default (from config) · uses more tokens"
+              : value
+                ? "Custom"
+                : "Default (from config)"}
+          </div>
+          <button
+            className="icon-btn sm effort-reset"
+            disabled={!value}
+            onClick={() => onChange("")}
+            aria-label={base ? `Reset to ${effortLabel(base)} (from config)` : "Reset"}
+            data-tip={base ? `Reset to ${effortLabel(base)} (from config)` : "Reset"}
+          >
             <RotateCcw size={14} />
           </button>
-          <div
-            ref={track}
-            className="effort-track"
-            role="slider"
-            tabIndex={0}
-            aria-label="Reasoning effort"
-            aria-valuemin={0}
-            aria-valuemax={last}
-            aria-valuenow={Math.max(idx, 0)}
-            aria-valuetext={title}
-            style={{ "--p": frac(Math.max(idx, 0)) } as CSSProperties}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setDrag(stopAt(e.clientX));
-            }}
-            onPointerMove={(e) => drag !== null && setDrag(stopAt(e.clientX))}
-            onPointerUp={(e) => {
-              if (drag === null) return;
-              setDrag(null);
-              pick(efforts[stopAt(e.clientX)]!);
-            }}
-            onPointerCancel={() => setDrag(null)}
-            onKeyDown={(e) => {
-              const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
-              if (!d) return;
-              e.preventDefault();
-              pick(efforts[Math.max(0, Math.min(last, (idx < 0 ? 0 : idx) + d))]!);
-            }}
-          >
-            {idx >= 0 && <span className="effort-fill" />}
-            {efforts.map((e, i) => (
-              <span key={e} className={clsx("effort-stop", idx >= 0 && i <= idx && "on")} style={{ "--p": frac(i) } as CSSProperties} />
-            ))}
-            {idx >= 0 && <span className="effort-thumb" />}
+          <div className="effort-controls">
+            {sliderEfforts.length > 0 && (
+              <div
+                ref={track}
+                className={clsx("effort-track", showingPersistent && "dimmed")}
+                role="slider"
+                tabIndex={0}
+                aria-label="Reasoning effort"
+                aria-valuemin={0}
+                aria-valuemax={last}
+                aria-valuenow={Math.max(sliderIdx, 0)}
+                aria-valuetext={showingPersistent ? "Fixed in Persistent mode" : title}
+                style={{ "--p": frac(Math.max(sliderIdx, 0)) } as CSSProperties}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setDrag(stopAt(e.clientX));
+                }}
+                onPointerMove={(e) => drag !== null && setDrag(stopAt(e.clientX))}
+                onPointerUp={(e) => {
+                  if (drag === null) return;
+                  setDrag(null);
+                  pick(sliderEfforts[stopAt(e.clientX)]!);
+                }}
+                onPointerCancel={() => setDrag(null)}
+                onKeyDown={(e) => {
+                  const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
+                  if (!d) return;
+                  e.preventDefault();
+                  pick(sliderEfforts[Math.max(0, Math.min(last, (sliderIdx < 0 ? 0 : sliderIdx) + d))]!);
+                }}
+              >
+                {sliderIdx >= 0 && <span className="effort-fill" />}
+                {sliderEfforts.map((e, i) => (
+                  <span key={e} className={clsx("effort-stop", sliderIdx >= 0 && i <= sliderIdx && "on")} style={{ "--p": frac(i) } as CSSProperties} />
+                ))}
+                {sliderIdx >= 0 && <span className="effort-thumb" />}
+              </div>
+            )}
+            {hasPersistent && (
+              <button
+                className={clsx("effort-persistent-btn", showingPersistent && "on")}
+                aria-pressed={showingPersistent}
+                aria-label={showingPersistent ? "Turn off Persistent mode" : "Turn on Persistent mode"}
+                data-tip={
+                  showingPersistent
+                    ? "Persistent mode on — tap to return to a fixed reasoning effort"
+                    : "Persistent mode: keep working uninterrupted on long-running tasks (uses more tokens)"
+                }
+                onClick={togglePersistent}
+              >
+                <InfinityIcon size={16} aria-hidden />
+              </button>
+            )}
           </div>
         </div>
       )}

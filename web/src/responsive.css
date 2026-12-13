@@ -174,6 +174,8 @@ html, body { overscroll-behavior: none; } /* the app doesn't rubber-band as a wh
   .btn-sm, .seg button, .chip-toggle, .pill.fork-pill, .sub-link, .chat-earlier { height: 30px; }
   .topbar .t-name .pill.fork-pill { min-width: 30px; justify-content: center; } /* a fork's link to its original: just its icon when narrow */
   .ws-project, .composer-bar .chip, .composer-icon, .page-pick { height: 30px; }
+  .effort-track { --pad: 15px; height: 30px; }
+  .effort-thumb { width: 28px; height: 28px; }
   .diff-cols { height: 36px; } /* it holds .icon-btn.sm, which is 30px here */
   .rail-sub-more { height: 30px; min-width: 30px; }
   .rail-group { height: 30px; } /* the TODO agents' heading */

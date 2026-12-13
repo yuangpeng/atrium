@@ -383,7 +383,42 @@ def forget(keep: set[str]) -> None:
             _cache.pop(name, None)
 
 
-def catalog_entry(provider: Provider, m: ProviderModel, harness: str) -> dict[str, Any]:
+_DATED_SUFFIX = re.compile(r"-\d{4}-\d{2}-\d{2}$")
+
+
+def match_catalog_model(models: list[dict[str, Any]], model_id: str | None) -> dict[str, Any] | None:
+    """Find the harness catalog entry matching ``model_id`` (stripping routing tags like ``:tag``, context markers
+    like ``[1m]``, optional leading ``openai/`` namespace, and dated suffixes like ``-2026-12-11``)."""
+    raw = (model_id or "").strip()
+    if not raw:
+        return None
+    ref = parse_ref(raw)
+    if ref:
+        raw = ref[1]
+    own = [m for m in models if m.get("id") and not m.get("provider")]
+    by_id = {m["id"]: m for m in own}
+    candidates = [raw]
+    base = re.split(r"[:\[]", raw, maxsplit=1)[0]
+    if base and base not in candidates:
+        candidates.append(base)
+    if "/" in raw:
+        leaf = raw.rsplit("/", 1)[-1]
+        if leaf and leaf not in candidates:
+            candidates.append(leaf)
+        leaf_base = re.split(r"[:\[]", leaf, maxsplit=1)[0]
+        if leaf_base and leaf_base not in candidates:
+            candidates.append(leaf_base)
+    for c in candidates:
+        if c in by_id:
+            return by_id[c]
+    for c in candidates:
+        undated = _DATED_SUFFIX.sub("", c)
+        if undated != c and undated in by_id:
+            return by_id[undated]
+    return None
+
+
+def catalog_entry(provider: Provider, m: ProviderModel, harness: str, base_models: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """A provider's model as one of a harness's models (``Harness.catalog``'s entries). ``unlabelled``: offered for want of
     labels, not known to work with the harness."""
     entry: dict[str, Any] = {"id": make_ref(provider.name, m.id), "label": m.label, "provider": provider.name, "model": m.id}
@@ -391,6 +426,13 @@ def catalog_entry(provider: Provider, m: ProviderModel, harness: str) -> dict[st
         entry["unlabelled"] = True
     if harness == "grok":  # Grok Build takes an effort for the models told so (grok.py)
         entry["efforts"] = ["low", "medium", "high"] if REASONING.search(m.id) else []
+    elif harness == "codex" and base_models:
+        matched = match_catalog_model(base_models, m.id)
+        if matched:
+            if matched.get("efforts"):
+                entry["efforts"] = list(matched["efforts"])
+            if matched.get("default_effort"):
+                entry["default_effort"] = matched["default_effort"]
     return entry
 
 
@@ -401,12 +443,13 @@ async def merge_into(d: dict[str, Any]) -> None:
     if not providers or not hid:
         return
     entries = await asyncio.gather(*(models(p, wait=COLD_WAIT) for p in providers))
-    out = list(d.get("models") or [])
+    base_models = list(d.get("models") or [])
+    out = list(base_models)
     seen = {m.get("id") for m in out}
     for p, e in zip(providers, entries):
         for m in e.models:
             if hid in p.harnesses_of(m):
-                entry = catalog_entry(p, m, hid)
+                entry = catalog_entry(p, m, hid, base_models)
                 if entry["id"] not in seen:
                     seen.add(entry["id"])
                     out.append(entry)

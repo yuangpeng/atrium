@@ -153,7 +153,16 @@ export function NewAgent() {
             {meta.harnesses.length > 1 && (
               <HarnessPicker harnesses={meta.harnesses} value={harness.id} onChange={(id) => patch({ harness: id, mode: undefined, model: undefined, effort: undefined })} />
             )}
-            <ModelPicker harness={harness} value={draft.model ?? ""} base={defaults.model || harness.config_model} onChange={(m) => patch({ model: m })} />
+            <ModelPicker
+              harness={harness}
+              value={draft.model ?? ""}
+              base={defaults.model || harness.config_model}
+              onChange={(m) => {
+                const nextEfforts = effortOptions(harness, m || defaults.model || harness.config_model);
+                const keepEffort = !draft.effort || nextEfforts.includes(draft.effort);
+                patch({ model: m, ...(keepEffort ? {} : { effort: undefined }) });
+              }}
+            />
             </div>
             <div className="bar-end">
               <EffortPicker efforts={efforts} value={effort} base={baseEffort} onChange={(effort) => patch({ effort })} />

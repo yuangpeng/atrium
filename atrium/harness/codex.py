@@ -94,6 +94,7 @@ SUBAGENT_ACTIVITY_STATUS = {"started": "running", "interacted": "running", "inte
 NS_ALIAS = {"web": "internet"}
 NS_UNALIAS = {v: k for k, v in NS_ALIAS.items()}
 DEFAULT_EFFORTS = ["low", "medium", "high", "xhigh"]
+PERSISTENT_EFFORT = "persistent"
 SKIP_DIGEST_ACTIONS = {"read", "listFiles", "search", "list_files"}
 # The Codex TUI's slash commands that Atrium runs through the app-server, in the TUI's words. The TUI
 # handles slash commands itself; sent to a thread as text they'd only reach the model.
@@ -101,6 +102,7 @@ COMMANDS = [
     SlashCommand("init", "create an AGENTS.md file with instructions for Codex"),
     SlashCommand("compact", "summarize conversation to prevent hitting the context limit"),
     SlashCommand("review", "review my current changes and find issues", argument_hint="[instructions]"),
+    SlashCommand("persistent", "turn on persistent mode for long-running work (GPT-6.3 Astra)", argument_hint="[off|<prompt>]"),
     SlashCommand("goal", "set or view the goal for a long-running task", argument_hint="[<objective>|pause|resume|clear]"),
     SlashCommand("status", "show current session configuration and token usage"),
     SlashCommand("mcp", "list configured MCP tools"),
@@ -115,7 +117,7 @@ STEER_EDIT = "That message steered a turn already running, and Codex can only go
 FORKS_READ_IT = "Forks of this conversation still read its history: delete them first, or archive this one instead"
 # the prompt Codex records for a review of uncommitted changes (a turn of its own, beside the review's)
 REVIEW_UNCOMMITTED = "Review the current code changes (staged, unstaged, and untracked files) and provide prioritized findings."
-# What the TUI's /init sends (codex-cli 0.160)
+# What the TUI's /init sends (codex-cli 0.177.4)
 INIT_PROMPT = """Generate a file named AGENTS.md that serves as a contributor guide for this repository.
 Before writing, check whether AGENTS.md already exists in the current working directory. If it does, do not overwrite or modify it.
 Your goal is to produce a clear, concise, and well-structured document with descriptive headings and actionable explanations for each section.
@@ -216,6 +218,21 @@ def _tokens(n: int) -> str:
     return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{round(n / 1e3)}k" if n >= 1e3 else str(n)
 
 
+def _fmt_ms(ms: int) -> str:
+    """Human-readable duration for ``clock.sleep`` items: ``500ms``, ``12s``, ``5m 30s``, ``1h 30m``."""
+    ms = max(0, int(ms))
+    if ms < 1000:
+        return f"{ms}ms"
+    s = round(ms / 1000)
+    if s < 60:
+        return f"{s}s"
+    m, sec = divmod(s, 60)
+    if m < 60:
+        return f"{m}m {sec}s" if sec else f"{m}m"
+    h, m = divmod(m, 60)
+    return f"{h}h {m}m" if m else f"{h}h"
+
+
 # --------------------------------------------------------------------------
 # Item normalization (app-server v2 items, shared by live events and history)
 # --------------------------------------------------------------------------
@@ -263,6 +280,13 @@ def tool_item(item: dict[str, Any]) -> Item | None:
         return {"kind": "tool", "id": iid, "name": "WebSearch", "input": inp}
     if t == "imageView":
         return {"kind": "tool", "id": iid, "name": "ViewImage", "input": {"file_path": item.get("path")}}
+    if t == "sleep":
+        inp: dict[str, Any] = {"duration_ms": int(item.get("durationMs") or 0)}
+        if item.get("startedAtMs") is not None:
+            inp["started_at_ms"] = item["startedAtMs"]
+        if item.get("completedAtMs") is not None:
+            inp["completed_at_ms"] = item["completedAtMs"]
+        return {"kind": "tool", "id": iid, "name": "Sleep", "input": inp}
     if t == "collabAgentToolCall":
         receivers = item.get("receiverThreadIds") or []
         desc = short(item.get("prompt") or "", 200) or ("for sub-agents" if item.get("tool") == "wait" and not receivers else "")
@@ -272,10 +296,21 @@ def tool_item(item: dict[str, Any]) -> Item | None:
     return None
 
 
-def result_item(item: dict[str, Any]) -> Item | None:
+def result_item(item: dict[str, Any], *, completed: bool = False) -> Item | None:
     t, st = item.get("type"), item.get("status")
     if st == "inProgress":
         return None
+    if t == "sleep":
+        if not completed and item.get("completedAtMs") is None:
+            return None
+        planned = int(item.get("durationMs") or 0)
+        started_ms, ended_ms = item.get("startedAtMs"), item.get("completedAtMs")
+        actual = max(0, int(ended_ms) - int(started_ms)) if isinstance(started_ms, (int, float)) and isinstance(ended_ms, (int, float)) else None
+        if actual is not None and planned >= 2000 and actual + 1000 < planned:
+            content = f"Woke early after {_fmt_ms(actual)} (planned {_fmt_ms(planned)})."
+        else:
+            content = f"Rested for {_fmt_ms(actual if actual is not None else planned)}."
+        return {"kind": "tool_result", "id": item.get("id"), "content": content, "is_error": False}
     err = st in ("failed", "declined")
     content = ""
     if t == "commandExecution":
@@ -393,7 +428,7 @@ def turn_items(turn: dict[str, Any], review: bool = False, goal: bool = False) -
         tool = tool_item(it)
         if tool:
             out.append(tool)
-            res = result_item(it)
+            res = result_item(it, completed=(turn.get("status") != "inProgress"))
             if res:
                 out.append(res)
     st = turn.get("status")
@@ -616,7 +651,10 @@ class CodexLiveSession(LiveSession):
         self.state = "starting"
         self.model = spec.model or None
         self.effort = spec.effort or None
-        self._config_effort: str | None = None  # the thread's effort from config.toml, reported when it starts
+        self._config_effort: str | None = None  # the thread's effort reported on start/resume
+        self._thread_effort: str | None = None  # the live thread's current reasoningEffort in Codex
+        self._told_effort = False  # we pushed an effort to this thread (resetting to Default must send an explicit default)
+        self._effort_dirty = False
         self._thread_model: str | None = None  # the model the thread started with
         self._usage: dict[str, Any] = {}  # the last context-window reading (used, max)
         self.mode = spec.permission_mode or "full-access"
@@ -673,11 +711,16 @@ class CodexLiveSession(LiveSession):
         self._on = _provider_name(self.model)
         model = res.get("model") or thread.get("model") or "?"
         self._thread_model = model if model != "?" else None
-        effort = self._config_effort = res.get("reasoningEffort") or thread.get("reasoningEffort")
+        effort = self._config_effort = self._thread_effort = res.get("reasoningEffort") or thread.get("reasoningEffort")
+        if self.effort:
+            self._told_effort = True
+            if self.effort != effort:
+                await self._sync_effort()
+        shown_effort = self.effort or effort
         mode = next((m["label"] for m in PERMISSION_MODES if m["id"] == self.mode), self.mode)
         self.emit({
             "kind": "system", "id": f"init-{self.session_id}-{int(time.time())}", "subtype": "init",
-            "text": f"Connected · Codex · model {model}" + (f" · effort {effort}" if effort else "") + f" · {mode}",
+            "text": f"Connected · Codex · model {model}" + (f" · effort {shown_effort}" if shown_effort else "") + f" · {mode}",
             "model": self.model or (model if model != "?" else ""), "effort": effort, "permission_mode": self.mode,
         })
         if spec.resume:
@@ -698,6 +741,11 @@ class CodexLiveSession(LiveSession):
         if name in TURN_COMMANDS:
             await self._turn_command(name, args)
             return
+        if name == "persistent":
+            prompt = await self._persistent_command(args)
+            if prompt is None:
+                return
+            text = prompt
         if name == "init":
             text = f"{INIT_PROMPT}\n\n{args}" if args else INIT_PROMPT
         files = [a for a in attachments if not a.is_image]
@@ -716,9 +764,14 @@ class CodexLiveSession(LiveSession):
         model = await self._turn_model()
         if model:
             params["model"] = model
-        # a turn's effort sticks to the turns after it, so going back to the config's level must be said too
-        if self.effort or self._config_effort:
-            params["effort"] = self.effort or self._config_effort
+        # a turn's effort sticks to the turns after it (including "persistent"), so going back to default must be explicit
+        effort = await self._turn_effort(model)
+        if effort:
+            params["effort"] = effort
+            self._thread_effort = effort
+            self._effort_dirty = False
+            if self.effort is None:
+                self._told_effort = False
         # Always assert full-access on turn/start (dangerFullAccess has no config sub-fields to clobber and
         # Codex deduplicates identical policies across turns), preventing policy drift after resume/reconnect.
         if self.mode in MODE_POLICY and (self._mode_dirty or self.mode == "full-access"):
@@ -780,9 +833,141 @@ class CodexLiveSession(LiveSession):
     async def set_model(self, model: str | None) -> None:
         providers.resolve(model)  # (a provider that is gone says so now)
         self.model = model or None  # applied with the next turn (on another provider, the thread is loaded again first)
+        self._effort_dirty = True
 
     async def set_effort(self, effort: str | None) -> None:
         self.effort = effort or None
+        if self.effort:
+            self._told_effort = True
+        self._effort_dirty = True
+        if self.session_id:
+            await self._sync_effort()
+
+    async def _effective_model(self, model: str | None = None) -> str | None:
+        if model:
+            return model
+        try:
+            pick = providers.resolve(self.model)
+        except Exception:
+            pick = None
+        return (pick.model if pick else self.model) or self._thread_model
+
+    async def _model_entry(self, model: str | None = None) -> dict[str, Any] | None:
+        target = await self._effective_model(model)
+        if not target or not hasattr(self.harness, "_model_list"):
+            return None
+        try:
+            models = await self.harness._model_list()
+        except Exception as e:
+            log.debug("model/list lookup failed for %s: %s", target, e)
+            return None
+        return providers.match_catalog_model(models, target)
+
+    async def _supports_persistent(self, model: str | None = None) -> tuple[bool, str | None]:
+        """Whether ``model`` (or the session's active model) supports persistent mode according to Codex's catalog.
+        Unknown models outside the catalog are allowed so custom/future models aren't blocked."""
+        target = await self._effective_model(model)
+        entry = await self._model_entry(target)
+        if not entry:
+            return True, target
+        return PERSISTENT_EFFORT in (entry.get("efforts") or []), entry.get("id") or target
+
+    async def _default_effort(self, model: str | None = None, *, allow_persistent: bool = True) -> str | None:
+        """What an unset effort resolves to: config.toml's ``model_reasoning_effort``, else the model's catalog default."""
+        try:
+            cfg = (await self.client.request("config/read", {"cwd": self.spec.cwd}, timeout=30)).get("config") or {}
+        except Exception:
+            cfg = {}
+        cfg_effort = cfg.get("model_reasoning_effort") or None
+        if cfg_effort and (allow_persistent or cfg_effort != PERSISTENT_EFFORT):
+            return cfg_effort
+        entry = await self._model_entry(model or cfg.get("model"))
+        if entry:
+            default = entry.get("default_effort")
+            if default and (allow_persistent or default != PERSISTENT_EFFORT):
+                return default
+            if not allow_persistent:
+                for cand in entry.get("efforts") or []:
+                    if cand != PERSISTENT_EFFORT:
+                        return cand
+        if self._config_effort and (allow_persistent or self._config_effort != PERSISTENT_EFFORT):
+            return self._config_effort
+        return None if allow_persistent else "low"
+
+    async def _turn_effort(self, model: str | None = None) -> str | None:
+        """The effort to send on ``turn/start`` or ``thread/settings/update``. Codex keeps the last turn's effort
+        sticky (and treats null as unchanged), so exiting persistent mode or resetting to Default sends an explicit level."""
+        if self.effort:
+            if self.effort == PERSISTENT_EFFORT:
+                ok, mid = await self._supports_persistent(model)
+                if not ok:
+                    fallback = await self._default_effort(model, allow_persistent=False)
+                    log.warning("Codex model %s does not support persistent effort; using %s instead", mid, fallback)
+                    return fallback
+            self._told_effort = True
+            return self.effort
+        if self._told_effort or self._effort_dirty:
+            return await self._default_effort(model)
+        return self._config_effort
+
+    async def _sync_effort(self) -> None:
+        """Push ``self.effort`` to the live thread now so thread/read and future turns reflect it."""
+        if not self.session_id or not self.client.alive:
+            self._effort_dirty = True
+            return
+        effort = await self._turn_effort()
+        if not effort:
+            self._effort_dirty = False
+            return
+        try:
+            await self.client.request("thread/settings/update", {"threadId": self.session_id, "effort": effort}, timeout=30)
+            self._thread_effort = effort
+            self._effort_dirty = False
+            if self.effort is None:
+                self._told_effort = False
+        except RpcError as e:
+            if e.code == -32601 or "unknown" in str(e).lower() or "not found" in str(e).lower():
+                self._effort_dirty = True  # older app-server without thread/settings/update: applied on turn/start
+                return
+            log.warning("thread/settings/update failed for %s (effort=%s): %s", self.session_id, effort, e)
+            self._effort_dirty = True
+        except Exception as e:
+            log.warning("thread/settings/update failed for %s (effort=%s): %s", self.session_id, effort, e)
+            self._effort_dirty = True
+
+    async def _persistent_command(self, args: str) -> str | None:
+        """``/persistent``: enable persistent mode (or ``off`` to exit, or ``/persistent <prompt>`` to enable and run)."""
+        word = args.lower()
+        if word == "off":
+            active = (self.effort or self._thread_effort or self._config_effort) == PERSISTENT_EFFORT
+            if not active:
+                self.emit({"kind": "command_output", "id": f"cmd-{uuid.uuid4().hex[:12]}", "text": "Persistent mode is already off."})
+                return None
+            default = await self._default_effort(allow_persistent=True)
+            if default == PERSISTENT_EFFORT:
+                fallback = await self._default_effort(allow_persistent=False) or "low"
+                await self.set_effort(fallback)
+                self.emit({"kind": "settings", "effort": fallback})
+                shown = fallback
+            else:
+                await self.set_effort(None)
+                self.emit({"kind": "settings", "effort": ""})
+                shown = default or "default"
+            self.emit({"kind": "command_output", "id": f"cmd-{uuid.uuid4().hex[:12]}",
+                       "text": f"Persistent mode is off (effort: `{shown}`)."})
+            return None
+        ok, model_id = await self._supports_persistent()
+        if not ok:
+            self.emit({"kind": "command_output", "id": f"cmd-{uuid.uuid4().hex[:12]}",
+                       "text": f"`{model_id}` does not support persistent mode. Switch to a model that does (such as `gpt-6.3-astra`) first."})
+            return None
+        await self.set_effort(PERSISTENT_EFFORT)
+        self.emit({"kind": "settings", "effort": PERSISTENT_EFFORT})
+        if not args or word == "on":
+            self.emit({"kind": "command_output", "id": f"cmd-{uuid.uuid4().hex[:12]}",
+                       "text": "Persistent mode is on (`effort: persistent`). Codex will keep working on your task without waiting for repeated prompts. Use `/persistent off` to turn it off."})
+            return None
+        return args
 
     async def _turn_model(self) -> str | None:
         """The model turn/start names: the one picked (a provider's by its own id), else the config's once the thread
@@ -816,7 +1001,9 @@ class CodexLiveSession(LiveSession):
         thread = res.get("thread") or {}
         model = res.get("model") or thread.get("model") or "?"
         self._thread_model = model if model != "?" else None
-        self._config_effort = res.get("reasoningEffort") or thread.get("reasoningEffort") or self._config_effort
+        res_effort = res.get("reasoningEffort") or thread.get("reasoningEffort")
+        self._thread_effort = res_effort
+        self._config_effort = res_effort or self._config_effort
         where = f" · {self._on}" if self._on else ""
         self.emit({"kind": "system", "id": f"init-{self.session_id}-{int(time.time())}", "subtype": "init",
                    "text": f"Reconnected · Codex · model {model}{where}", "model": self.model or "", "effort": self.effort, "permission_mode": self.mode})
@@ -830,7 +1017,12 @@ class CodexLiveSession(LiveSession):
 
     def is_command(self, text: str) -> bool:
         m = SLASH_RE.fullmatch(text.strip())
-        return bool(m) and m.group(1) in LOCAL_COMMANDS | TURN_COMMANDS  # /init is a prompt
+        if not m:
+            return False
+        name, args = m.group(1), (m.group(2) or "").strip()
+        if name == "persistent":
+            return args.lower() in ("", "on", "off")
+        return name in LOCAL_COMMANDS | TURN_COMMANDS  # /init and /persistent <prompt> are prompts
 
     async def close(self) -> None:
         if self._closed:
@@ -887,10 +1079,11 @@ class CodexLiveSession(LiveSession):
             return await self._goal_command(args)
         if name == "status":
             mode = next((m["label"] for m in PERMISSION_MODES if m["id"] == self.mode), self.mode)
-            effort = self.effort or self._config_effort
+            effort = self.effort or self._thread_effort or self._config_effort
+            effort_note = " · persistent mode (∞)" if effort == PERSISTENT_EFFORT else (f" · reasoning effort {effort}" if effort else "")
             note = " (restricted by Codex policy)" if self._full_access_blocked else " (from the next turn)" if self._mode_dirty else ""
             lines = [
-                f"Model: `{self.model or self._thread_model or 'default'}`" + (f" · reasoning effort {effort}" if effort else ""),
+                f"Model: `{self.model or self._thread_model or 'default'}`{effort_note}",
                 f"Permissions: {mode}{note}",
                 f"Directory: `{self.spec.cwd}`",
                 f"Thread: `{self.session_id}`",
@@ -1028,6 +1221,8 @@ class CodexLiveSession(LiveSession):
             self._on_goal(None)
         elif method == "thread/settings/updated":
             ts = params.get("threadSettings") or {}
+            if "effort" in ts:
+                self._thread_effort = ts.get("effort")
             if self.mode == "full-access" and ts:
                 self._full_access_blocked = not _policy_matches(ts, "full-access")
         elif method == "item/agentMessage/delta":
@@ -1051,7 +1246,7 @@ class CodexLiveSession(LiveSession):
             tool = tool_item(item)
             if tool:
                 self.emit(tool)  # upsert: inputs such as the web query are final only now
-                res = result_item(item)
+                res = result_item(item, completed=True)
                 if res:
                     self.emit(res)
         elif method == "turn/plan/updated":
@@ -1256,7 +1451,7 @@ class CodexHarness(Harness):
                 # what a thread gets when Atrium doesn't pick: config.toml, else the default model and its effort
                 cfg = (await self.client.request("config/read", {}, timeout=30)).get("config") or {}
                 model = cfg.get("model") or d["models"][0].get("resolves_to")
-                entry = next((m for m in d["models"][1:] if m["id"] in (model, (model or "").split(":")[0])), {})  # "id:routing-tag"
+                entry = providers.match_catalog_model(d["models"][1:], model) or {}
                 d["config_model"], d["config_effort"] = model, cfg.get("model_reasoning_effort") or entry.get("default_effort")
             except Exception as e:
                 d["catalog_error"] = str(e)
@@ -1276,7 +1471,7 @@ class CodexHarness(Harness):
                 if key not in self._cli_versions:
                     self._cli_versions[key] = None  # asked once per binary, even when that fails
                     out = await asyncio.to_thread(subprocess.run, [path, "--version"], capture_output=True, text=True, errors="replace", timeout=10)
-                    self._cli_versions[key] = (out.stdout.split() or [None])[-1]  # "codex-cli 0.160.0"
+                    self._cli_versions[key] = (out.stdout.split() or [None])[-1]  # "codex-cli 0.177.4"
                 version = self._cli_versions[key]
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -2277,6 +2472,8 @@ def _digest_item(it: dict[str, Any]) -> list[str]:
         return [f"TOOL {it.get('server')}.{it.get('tool')}: {short(it.get('arguments') or {}, 160)}"]
     if t == "WebSearch":
         return [f"TOOL WebSearch: {short(it.get('query') or '', 160)}"]
+    if t == "Extension" and it.get("kind") == "clock.sleep":
+        return [f"TOOL Sleep: {_fmt_ms(int(it.get('durationMs') or 0))}"]
     return []
 
 

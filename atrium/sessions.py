@@ -220,6 +220,23 @@ class SessionManager:
             if kind == "task":
                 self._track_task(h, item)
                 return
+            if kind == "settings":
+                changed = False
+                if "effort" in item:
+                    h.effort = item["effort"] or None
+                    h.project.set_session_meta(h.sid, effort=h.effort or "")
+                    changed = True
+                if "model" in item:
+                    h.model = item["model"] or None
+                    h.project.set_session_meta(h.sid, model=h.model or "")
+                    changed = True
+                if "mode" in item and item["mode"]:
+                    h.mode = item["mode"]
+                    h.project.set_session_meta(h.sid, mode=h.mode)
+                    changed = True
+                if changed:
+                    hub.publish(f"session:{h.sid}", {"type": "settings", "settings": h.settings()})
+                return
             if kind == "delta":
                 h.streaming += item.get("text") or ""
             elif kind == "text" or kind == "state" and item.get("state") != "running":
@@ -1098,12 +1115,14 @@ class SessionManager:
         hub.publish(f"session:{sid}", {"type": "settings", "settings": settings})
 
     async def set_effort(self, project: Project, sid: str, effort: str | None) -> None:
-        project.set_session_meta(sid, effort=effort or "")
         h = self.handle(sid)
         if h and h.session:  # otherwise applied when the session next starts
             await h.session.set_effort(effort)
             h.effort = effort
-            hub.publish(f"session:{sid}", {"type": "settings", "settings": h.settings()})
+        project.set_session_meta(sid, effort=effort or "")
+        meta = project.session_meta(sid)
+        settings = h.settings() if h else {"model": meta.get("model") or "", "effort": meta.get("effort") or "", "mode": meta.get("mode") or ""}
+        hub.publish(f"session:{sid}", {"type": "settings", "settings": settings})
 
     def resolve_permission(self, sid: str, request_id: str, decision: dict[str, Any]) -> bool:
         h = self.handle(sid)

@@ -170,7 +170,7 @@ TODO agent 自动运行。有三样要用你自己的 key，没有 key 时是关
 | `defaults.harness` | `"claude-code"` | 新建 agent 页面默认选中的 harness：`claude-code`、`codex`、`antigravity` 或 `grok`。 |
 | `harnesses.<harness>.permission_mode` | 见[下文](#权限模式) | 新 agent 的初始权限模式。 |
 | `harnesses.<harness>.model` | `""` | `""` = harness 自己的默认值（来自它的配置文件）。Claude Code：`opus`、`sonnet`、`haiku` 或模型 id；Codex：它模型列表里的模型；Antigravity：模型 id，或自定义模型的 key 或 label；Grok Build：`grok models` 列出的模型，自定义模型的 key 也在其中。以上都可以写[模型来源](#模型来源)的模型：`@<来源名>/<模型 id>`。 |
-| `harnesses.<harness>.effort` | `""`；Antigravity 为 `"high"` | `""` = harness 自己的默认值。Claude Code：`low`、`medium`、`high`、`xhigh`、`max`；Codex：模型支持的档位（`low` … `xhigh`）；Antigravity：Gemini 的思考等级，`minimal` … `high`。Antigravity 写 `""` 时不发送思考配置，Gemini 也就不返回思考内容：聊天里看不到，Tracker 也读不到（见[下文](#antigravity)）；Grok Build：模型自己的档位，只对支持 effort 的模型有效（见[下文](#grok-build)）。 |
+| `harnesses.<harness>.effort` | `""`；Antigravity 为 `"high"` | `""` = harness 自己的默认值。Claude Code：`low`、`medium`、`high`、`xhigh`、`max`；Codex：模型支持的档位（`low` … `ultra`，以及 `gpt-6.3-astra` 等模型支持的 `persistent`）；Antigravity：Gemini 的思考等级，`minimal` … `high`。Antigravity 写 `""` 时不发送思考配置，Gemini 也就不返回思考内容：聊天里看不到，Tracker 也读不到（见[下文](#antigravity)）；Grok Build：模型自己的档位，只对支持 effort 的模型有效（见[下文](#grok-build)）。 |
 | `harnesses.codex.enabled`、`harnesses.antigravity.enabled`、`harnesses.grok.enabled` | `true` | `false` 关闭这个 harness。 |
 | `harnesses.codex.binary` | `""` | 运行哪个 Codex CLI。`""`（或 `"codex"`）= Atrium 内置的，没有的话用 `PATH` 里的 `codex`；写一个路径（比如 `/opt/homebrew/bin/codex`）就用那一个。Codex 的 app-server 重新启动后才生效：重启 Atrium。 |
 | `harnesses.grok.binary` | `""` | 运行哪个 Grok CLI。`""`（或 `"grok"`）= 你自己装的那个（xAI 安装脚本放的 `~/.grok/bin/grok`，没有的话 `PATH` 里的 `grok`），都没有就用 Atrium 内置的；写一个路径就用那一个。对之后启动的 agent 生效。 |
@@ -659,6 +659,10 @@ wire_api = "responses"
 - Atrium 的 `mcp_servers` **不会**传给 Codex：Codex 的 MCP 服务器来自 `config.toml` 里的 `[mcp_servers]`。
 - **provider 的地址**，在 `capture.enabled` 开启时：thread 的 `model_providers.<id>.base_url` 指向 Atrium 的
   抓包代理，再由代理转发到你的地址（见[请求抓取](#请求抓取)）。app-server 运行时，`NO_PROXY` 里会加上回环地址。
+- **persistent 模式**（在 `gpt-6.3-astra` 等支持的模型上可用，通过[模型来源](#模型来源)接入的同名或带路由后缀模型同样支持）：
+  在 effort 选择器里点击推理强度滑块旁的无穷符号按钮（**∞**），或将 `harnesses.codex.effort`（或 `config.toml` 里的
+  `model_reasoning_effort`）设为 `"persistent"`，也可以在聊天中输入 `/persistent` 或 `/persistent <任务>`（`/persistent off`
+  关闭）。当 Codex 在检查间隙等待时（`clock.sleep`），聊天界面会显示 **Resting**，随时发送消息即可提前唤醒。
 - thread 的**目标**（goal：在聊天里输入 `/goal <目标>`，或由 agent 自己调用 `create_goal` 设定）：输入框上方的条会显示它；
   目标达成之前，Codex 会自己一轮接一轮地继续。停止当前这一轮、关闭 agent 时，正在推进的目标会被暂停，和 Codex 的
   TUI 在你中断时的做法一样：否则你下次发消息后它会自己接着做。`/goal resume`（或条上的 ▶）继续。在 `config.toml`
