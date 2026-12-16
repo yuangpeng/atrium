@@ -38,8 +38,11 @@ Board tools (namespace `board`):
   (default "main"; the human can still page back to the earlier one); use other keys for
   separate artefacts (e.g. "plan", "benchmark").
 - `board.note(text)` — append a one-line milestone to the project timeline.
-- `board.read()` — see what the other agents are doing, to avoid duplicate work and
-  conflicting edits to the same files. It also lists the open TODOs with their ids.
+- `board.read(scope?, limit?)` — see what currently active agents are doing, to avoid duplicate
+  work and conflicting edits to the same files, plus open human TODOs. By default (`scope="active"`)
+  it omits finished/idle sessions, summaries, card titles and timeline so stale conclusions don't
+  pollute your context; pass `scope="all"` only when you specifically need historical summaries,
+  card titles, unaccepted suggestions or timeline — and always verify claims against current files.
 - `board.todo_add(text, why?, requested?)` — the board has a TODO list for the human (not your
   own task list). Suggest an item when you recommend follow-up work you won't do yourself: out of
   scope, needs their decision, a risk to check later. One short, actionable item per call; the
