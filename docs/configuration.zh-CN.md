@@ -719,7 +719,9 @@ Atrium 的环境变量里。Antigravity 的条款规定 Google 账号登录只�
   它的 72% 处压缩（1,048,576 时是 754,974 token），按运行时自己对上下文的计数，这个计数可能比模型的少约五分之一。
   不写的话，运行时按自己的默认在 256,000 token 处压缩，实测那时的调用最多到过 325,000：窗口小于 400,000 token
   的模型必须写 `maxTokens`，窗口更大的要写了它才用得上多出来的部分。
-- `modelFeatures.supportsThinking: false`：不发送思考等级；effort 选择器不起作用。
+- `efforts`：可选，该模型支持的思考档位列表（`minimal`、`low`、`medium`、`high`、`xhigh` 的子集，其中
+  `xhigh` 映射为 Gemini 的 `extra_high`）；不写则默认全部五档。
+- `modelFeatures.supportsThinking: false`：不发送思考等级，且对该模型隐藏 effort 选择器。
 - `modelFeatures.supportsImages: false`：附加的图片只传路径，不作为图片发送。
 
 **用哪个模型**：这个 agent 选的模型（新 agent 用 `harnesses.antigravity.model`），否则用文件里的 `model`，

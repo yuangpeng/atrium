@@ -1105,11 +1105,20 @@ class SessionManager:
     async def set_model(self, project: Project, sid: str, model: str | None) -> None:
         providers.resolve(model)  # a model provider that isn't there says so before anything changes
         h = self.handle(sid)
+        effort_changed = False
         if h and h.session:  # otherwise applied when the session next starts
             # Default ("") is what a start gives it (_spec): Atrium's model for the harness, else the harness's own
+            prev_effort = getattr(h.session, "effort", None)
             await h.session.set_model(model or config.harness_defaults(h.harness_id).get("model") or None)
             h.model = model
-        project.set_session_meta(sid, model=model or "")
+            new_effort = getattr(h.session, "effort", None)
+            if new_effort != prev_effort:
+                h.effort = new_effort
+                effort_changed = True
+        if effort_changed and h:
+            project.set_session_meta(sid, model=model or "", effort=h.effort or "")
+        else:
+            project.set_session_meta(sid, model=model or "")
         meta = project.session_meta(sid)
         settings = h.settings() if h else {"model": meta.get("model") or "", "effort": meta.get("effort") or "", "mode": meta.get("mode") or ""}
         hub.publish(f"session:{sid}", {"type": "settings", "settings": settings})
@@ -1118,6 +1127,7 @@ class SessionManager:
         h = self.handle(sid)
         if h and h.session:  # otherwise applied when the session next starts
             await h.session.set_effort(effort)
+            effort = getattr(h.session, "effort", effort)
             h.effort = effort
         project.set_session_meta(sid, effort=effort or "")
         meta = project.session_meta(sid)
